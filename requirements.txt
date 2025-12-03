@@ -1,0 +1,41 @@
+# ==================== GIS-AI SAM3 Lite 依赖 ====================
+#
+# ⚠️ 重要说明：
+# 1. PyTorch 需要单独安装，不要通过此文件安装！
+#    - RTX 20/30/40: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+#    - RTX 50 系列:  pip install --pre torch torchvision --index-url https://download.pytorch.org/whl/nightly/cu128
+#
+# 2. 安装顺序：先装 PyTorch，再运行 pip install -r requirements.txt
+#
+
+# ==================== 基础库 ====================
+numpy>=1.24.0,<2.0.0          # 数值计算，<2.0 避免兼容性问题
+pillow>=10.0.0                 # 图像处理
+opencv-python>=4.5.0           # 图像处理、轮廓提取（掩膜矢量化必需）
+
+# ==================== GeoTIFF 地理信息支持 ====================
+rasterio>=1.3.0                # 栅格数据读写
+shapely>=2.0.0                 # 几何操作
+pyproj>=3.5.0                  # 坐标转换，提供 PROJ 数据库
+orthogonalizer>=0.0.4          # 多边形正交化（建筑物横平竖直）
+
+# ==================== 翻译支持 ====================
+translators>=5.8.0             # 多语言文本翻译（中文提示词转英文）
+
+# ==================== Grounding DINO (SAM3 文本分割) ====================
+transformers>=4.30.0           # Hugging Face Transformers
+
+# ==================== Web 服务框架 ====================
+fastapi>=0.100.0               # FastAPI Web 框架
+uvicorn[standard]>=0.23.0      # ASGI 服务器
+python-multipart>=0.0.6        # 文件上传支持
+aiofiles>=23.0.0               # 异步文件操作
+
+# ==================== 工具库 ====================
+tqdm>=4.65.0                   # 进度条显示
+
+# ==================== 补充 ====================
+einops>=0.6.1                  # 高效张量操作
+decord>=0.6.0                  # 高效数据集处理
+pycocotools>=2.0.6              # COCO 数据集支持
+psutil>=7.1.3                  # 系统和进程信息获取

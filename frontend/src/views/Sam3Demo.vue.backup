@@ -1,0 +1,5192 @@
+<template>
+  <div class="sam3-demo">
+    <!-- 头部 -->
+    <header class="demo-header">
+      <div class="header-left">
+        <h1>
+          <span class="sam3-badge">SAM 3</span>
+          GIS-AI SAM3 Lite - 智能分割工具
+        </h1>
+      </div>
+      <div class="header-right">
+        <el-tag :type="statusType" size="large">
+          {{ statusText }}
+        </el-tag>
+      </div>
+    </header>
+
+    <!-- 主体内容 -->
+    <div class="demo-content">
+      <!-- 左侧工具栏 -->
+      <aside class="tool-panel">
+        <!-- 上传区域 -->
+        <div class="tool-section">
+          <h3>📤 上传图像</h3>
+          <el-upload
+            ref="uploadRef"
+            class="image-uploader"
+            :auto-upload="false"
+            :show-file-list="false"
+            :on-change="handleImageSelect"
+            accept="image/*,.tif,.tiff"
+            drag
+          >
+            <el-icon class="upload-icon"><UploadFilled /></el-icon>
+            <div class="upload-text">
+              拖拽图像到此处，或
+              <em>点击上传</em>
+            </div>
+            <div class="upload-hint">支持 JPG/PNG/TIF 格式</div>
+          </el-upload>
+          
+          <!-- GeoTIFF 信息显示 -->
+          <div v-if="geoInfo" class="geo-info-card">
+            <div class="geo-info-header">
+              <el-icon><Location /></el-icon>
+              <span>GeoTIFF 信息</span>
+            </div>
+            <div class="geo-info-content">
+              <div class="geo-info-item">
+                <span class="label">坐标系:</span>
+                <span class="value">{{ geoInfo.crs || '未知' }}</span>
+              </div>
+              <div class="geo-info-item" v-if="geoInfo.resolution">
+                <span class="label">分辨率:</span>
+                <span class="value">{{ geoInfo.resolution.pixel_size_display }} {{ geoInfo.resolution.unit }}</span>
+                <span class="value-sub" v-if="geoInfo.resolution.pixel_size_m">({{ geoInfo.resolution.pixel_size_m }}m)</span>
+              </div>
+              <div class="geo-info-item" v-if="geoInfo.original_size">
+                <span class="label">尺寸:</span>
+                <span class="value">{{ geoInfo.original_size.width }} × {{ geoInfo.original_size.height }} px</span>
+              </div>
+              <div class="geo-info-item" v-else-if="geoInfo.size">
+                <span class="label">尺寸:</span>
+                <span class="value">{{ geoInfo.size.width }} × {{ geoInfo.size.height }} px</span>
+              </div>
+              <div class="geo-info-item" v-if="geoInfo.resolution?.recommended_tile_size">
+                <span class="label">推荐分块:</span>
+                <span class="value">{{ geoInfo.resolution.recommended_tile_size }}px</span>
+                <span class="value-sub">(覆盖 {{ geoInfo.resolution.ground_coverage_m }}m)</span>
+              </div>
+              <div class="geo-info-item" v-if="geoInfo.bounds">
+                <span class="label">范围:</span>
+                <span class="value small">
+                  {{ geoInfo.bounds.min_x?.toFixed(2) }}, {{ geoInfo.bounds.min_y?.toFixed(2) }} - 
+                  {{ geoInfo.bounds.max_x?.toFixed(2) }}, {{ geoInfo.bounds.max_y?.toFixed(2) }}
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 示例图像 -->
+          <div class="sample-images">
+            <span class="sample-label">或使用示例:</span>
+            <div class="sample-grid">
+              <div 
+                v-for="sample in sampleImages" 
+                :key="sample.name"
+                class="sample-item"
+                @click="loadSampleImage(sample)"
+              >
+                <img :src="sample.thumb" :alt="sample.name" />
+                <span>{{ sample.name }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <el-divider />
+
+        <!-- SAM 3 核心功能：文本分割 -->
+        <div class="tool-section feature-section">
+          <h3>
+            <el-icon><ChatDotRound /></el-icon>
+            文本分割 
+            <el-tag type="success" size="small">SAM 3 独有</el-tag>
+          </h3>
+          <p class="feature-desc">
+            选择类别或输入描述，支持多类别同时识别
+          </p>
+          
+          <!-- 分类下拉选择器（多选） -->
+          <el-select
+            v-model="selectedCategories"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="选择要识别的类别..."
+            class="category-select"
+            size="large"
+            clearable
+            @change="onCategoryChange"
+          >
+            <el-option-group
+              v-for="group in categoryGroups"
+              :key="group.name"
+              :label="group.icon + ' ' + group.name"
+            >
+              <el-option
+                v-for="item in group.items"
+                :key="item.text"
+                :label="item.icon + ' ' + item.text"
+                :value="item.text"
+              >
+                <span class="category-option">
+                  <span>{{ item.icon }} {{ item.text }}</span>
+                  <span class="color-dot" :style="{ background: group.color }"></span>
+                </span>
+              </el-option>
+            </el-option-group>
+          </el-select>
+          
+          <!-- 自定义输入 -->
+          <el-input
+            v-model="textPrompt"
+            placeholder="或输入自定义描述（逗号分隔多个）..."
+            clearable
+            size="default"
+            class="text-input"
+            @keyup.enter="runTextSegmentation"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          
+          <!-- 执行分割按钮 -->
+          <el-button 
+            type="primary"
+            size="large"
+            class="segment-btn full-width"
+            :loading="isSegmenting && currentMode === 'text'"
+            @click="runTextSegmentation"
+            :disabled="(!textPrompt.trim() && selectedCategories.length === 0) || !imageUrl"
+          >
+            <el-icon><Search /></el-icon>
+            执行分割 
+            <el-tag v-if="selectedCategories.length > 0" size="small" type="info">
+              {{ selectedCategories.length }}个类别
+            </el-tag>
+          </el-button>
+          
+          <!-- 进度条 -->
+          <div v-if="progressInfo.is_running || progressInfo.stage" class="progress-container">
+            <div class="progress-header">
+              <span class="progress-stage">{{ progressInfo.stage }}</span>
+              <span class="progress-percent">{{ progressInfo.overall_progress }}%</span>
+            </div>
+            <el-progress 
+              :percentage="progressInfo.overall_progress" 
+              :status="progressInfo.error ? 'exception' : (progressInfo.is_complete ? 'success' : '')"
+              :stroke-width="8"
+            />
+            <div class="progress-message">{{ progressInfo.message }}</div>
+            <div class="progress-details" v-if="progressInfo.total_tiles > 0 && progressInfo.stage?.includes('分块')">
+              <span>分块: {{ progressInfo.current_tile }}/{{ progressInfo.total_tiles }}</span>
+            </div>
+            <div class="progress-details" v-if="progressInfo.total_targets > 0 && progressInfo.stage?.includes('精细')">
+              <span>目标: {{ progressInfo.current_target }}/{{ progressInfo.total_targets }}</span>
+            </div>
+          </div>
+          
+          <!-- 快捷预设 -->
+          <div class="quick-presets">
+            <span class="preset-label">快捷:</span>
+            <el-tag
+              v-for="preset in quickPresets"
+              :key="preset.text"
+              class="quick-tag"
+              @click="toggleCategory(preset.text)"
+              :type="selectedCategories.includes(preset.text) ? '' : 'info'"
+              :effect="selectedCategories.includes(preset.text) ? 'dark' : 'plain'"
+            >
+              {{ preset.icon }} {{ preset.text }}
+            </el-tag>
+          </div>
+        </div>
+
+        <el-divider />
+
+        <!-- 交互式分割 -->
+        <div class="tool-section">
+          <div class="section-header">
+            <h3>
+              <el-icon><Aim /></el-icon>
+              交互式分割
+            </h3>
+            <el-switch 
+              v-model="interactiveEnabled" 
+              size="small"
+              active-text="开"
+              inactive-text="关"
+            />
+          </div>
+          
+          <template v-if="interactiveEnabled">
+            <el-radio-group v-model="interactionMode" class="mode-selector">
+              <el-radio-button value="point">
+                <el-icon><Aim /></el-icon>
+                点击提示
+              </el-radio-button>
+              <el-radio-button value="box">
+                <el-icon><FullScreen /></el-icon>
+                框选提示
+              </el-radio-button>
+            </el-radio-group>
+
+            <!-- 点击模式说明 -->
+            <div v-if="interactionMode === 'point'" class="mode-hint">
+              <el-icon><InfoFilled /></el-icon>
+              <span>左键点击添加前景点，右键添加背景点</span>
+            </div>
+            
+            <!-- 框选模式说明 -->
+            <div v-if="interactionMode === 'box'" class="mode-hint">
+              <el-icon><InfoFilled /></el-icon>
+              <span>在图像上拖拽绘制边界框</span>
+            </div>
+
+            <!-- 提示列表 -->
+            <div class="prompts-container" v-if="promptPoints.length > 0 || promptBox">
+              <div class="prompts-header">
+              <span>当前提示</span>
+              <el-button size="small" text type="danger" @click="clearPrompts">
+                清空
+              </el-button>
+            </div>
+            <div class="prompts-list">
+              <div
+                v-for="(point, index) in promptPoints"
+                :key="index"
+                class="prompt-chip"
+                :class="{ positive: point.label === 1, negative: point.label === 0 }"
+              >
+                <span class="chip-icon">{{ point.label === 1 ? '+' : '-' }}</span>
+                <span>({{ point.x }}, {{ point.y }})</span>
+                <el-icon class="chip-close" @click="removePoint(index)"><Close /></el-icon>
+              </div>
+              <div v-if="promptBox" class="prompt-chip box">
+                <span class="chip-icon">□</span>
+                <span>{{ promptBox.x1 }},{{ promptBox.y1 }} → {{ promptBox.x2 }},{{ promptBox.y2 }}</span>
+                <el-icon class="chip-close" @click="promptBox = null"><Close /></el-icon>
+              </div>
+            </div>
+            
+            <el-button 
+              type="primary" 
+              class="segment-btn"
+              :loading="isSegmenting && currentMode === 'interactive'"
+              @click="runInteractiveSegmentation"
+              :disabled="promptPoints.length === 0 && !promptBox"
+            >
+              执行分割
+            </el-button>
+          </div>
+          </template>
+        </div>
+
+        <el-divider />
+
+        <!-- 分割结果 -->
+        <div class="tool-section" v-if="segmentResult">
+          <h3>📊 分割结果</h3>
+          <div class="result-stats">
+            <div class="stat-item">
+              <span class="stat-value">{{ segmentResult.count || segmentResult.masks?.length || 0 }}</span>
+              <span class="stat-label">检测目标</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value">{{ bestScore }}%</span>
+              <span class="stat-label">置信度</span>
+            </div>
+          </div>
+          
+          <!-- 多掩膜选择 -->
+          <div v-if="segmentResult.masks?.length > 1" class="mask-selector">
+            <span class="selector-label">选择掩膜:</span>
+            <div class="mask-options">
+              <div 
+                v-for="(mask, idx) in segmentResult.masks" 
+                :key="idx"
+                class="mask-option"
+                :class="{ active: selectedMaskIndex === idx }"
+                @click="selectedMaskIndex = idx"
+              >
+                <span class="mask-num">#{{ idx + 1 }}</span>
+                <span class="mask-score">{{ (mask.score * 100).toFixed(0) }}%</span>
+              </div>
+            </div>
+          </div>
+          
+          <el-button class="export-btn" @click="exportMask">
+            <el-icon><Download /></el-icon>
+            导出掩膜
+          </el-button>
+        </div>
+      </aside>
+
+      <!-- 中间画布区域 -->
+      <main class="canvas-area" ref="canvasArea">
+        <!-- 工具栏：缩放 + 显示控制 + 视图切换 -->
+        <div class="canvas-toolbar">
+          <!-- 视图切换（仅 GeoTIFF 时显示） -->
+          <div class="view-switcher" v-if="isGeoTiff && geojsonResult">
+            <el-radio-group v-model="viewMode" size="small">
+              <el-radio-button value="image">
+                <el-icon><Picture /></el-icon>
+                图像
+              </el-radio-button>
+              <el-radio-button value="map">
+                <el-icon><MapLocation /></el-icon>
+                地图
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          
+          <!-- 缩放控制 -->
+          <div class="zoom-controls" v-show="viewMode === 'image'">
+            <el-button-group>
+              <el-button size="small" @click="zoomOut" :disabled="zoomLevel <= 0.25">
+                <el-icon><ZoomOut /></el-icon>
+              </el-button>
+              <el-button size="small" @click="resetZoom">
+                {{ Math.round(zoomLevel * 100) }}%
+              </el-button>
+              <el-button size="small" @click="zoomIn" :disabled="zoomLevel >= 5">
+                <el-icon><ZoomIn /></el-icon>
+              </el-button>
+            </el-button-group>
+            <span class="zoom-hint">滚轮缩放 | 拖拽平移</span>
+          </div>
+          
+          <!-- 显示控制 -->
+          <div class="display-controls" v-if="segmentResult && viewMode === 'image'">
+            <el-tooltip content="显示/隐藏检测框" placement="bottom">
+              <el-switch 
+                v-model="showBoxes" 
+                size="small"
+                active-text="框"
+                inactive-text=""
+              />
+            </el-tooltip>
+            <el-tooltip content="显示/隐藏掩膜" placement="bottom">
+              <el-switch 
+                v-model="showMasks" 
+                size="small"
+                active-text="膜"
+                inactive-text=""
+              />
+            </el-tooltip>
+          </div>
+        </div>
+        
+        <div
+          class="canvas-container"
+          ref="canvasContainer"
+          v-show="viewMode === 'image'"
+          @mousedown="handleMouseDown"
+          @mousemove="handleMouseMove"
+          @mouseup="handleMouseUp"
+          @contextmenu.prevent="handleRightClick"
+          @wheel.prevent="handleWheel"
+        >
+          <!-- 可缩放平移的内容包装 -->
+          <div 
+            class="zoomable-content"
+            :style="zoomableStyle"
+          >
+            <!-- 原图 -->
+            <img
+              v-if="imageUrl"
+              ref="imageEl"
+              :src="imageUrl"
+              class="source-image"
+              @load="handleImageLoad"
+              draggable="false"
+            />
+            
+            <!-- 掩膜叠加层 - 显示过滤后的所有掩膜 -->
+            <template v-if="showMasks">
+              <img
+                v-for="(mask, idx) in filteredMasks"
+                :key="'mask-' + idx"
+                :src="mask.url"
+                class="mask-overlay"
+                :class="{ 'mask-interactive': true }"
+                draggable="false"
+                @mouseenter="onMaskHover(true, mask.maskIndex)"
+                @mouseleave="onMaskHover(false)"
+                @click="onMaskClick(mask.maskIndex)"
+              />
+            </template>
+            
+            <!-- SVG 矢量检测框叠加层 - 使用 vector-effect 防止缩放 -->
+            <svg 
+              v-if="showBoxes && filteredBoxes.length > 0"
+              class="detection-svg-layer"
+              :width="displaySize.width"
+              :height="displaySize.height"
+              :viewBox="`0 0 ${displaySize.width} ${displaySize.height}`"
+            >
+              <g v-for="(box, idx) in filteredBoxes" :key="idx">
+                <!-- 检测框矩形 - 使用每个目标独立颜色 -->
+                <rect
+                  :x="box.coords[0] / scale"
+                  :y="box.coords[1] / scale"
+                  :width="(box.coords[2] - box.coords[0]) / scale"
+                  :height="(box.coords[3] - box.coords[1]) / scale"
+                  class="detection-rect"
+                  :style="{ 
+                    stroke: getCategoryColor(box.label),
+                    strokeWidth: (hoveredBoxIndex === idx || selectedMaskIndex === box.maskIndex) ? 3 / zoomLevel : 2 / zoomLevel
+                  }"
+                  :class="{ 
+                    'hovered': hoveredBoxIndex === idx,
+                    'selected': selectedMaskIndex === box.maskIndex 
+                  }"
+                  vector-effect="non-scaling-stroke"
+                  @mouseenter="hoveredBoxIndex = idx"
+                  @mouseleave="hoveredBoxIndex = -1"
+                  @click="focusOnMask(box.maskIndex)"
+                />
+                <!-- 角标装饰 - 缩放补偿 -->
+                <g class="corner-markers" :style="{ fill: getCategoryColor(box.label) }">
+                  <rect 
+                    :x="box.coords[0] / scale - 3 / zoomLevel" 
+                    :y="box.coords[1] / scale - 3 / zoomLevel" 
+                    :width="6 / zoomLevel" 
+                    :height="6 / zoomLevel" 
+                  />
+                  <rect 
+                    :x="(box.coords[2] / scale) - 3 / zoomLevel" 
+                    :y="box.coords[1] / scale - 3 / zoomLevel" 
+                    :width="6 / zoomLevel" 
+                    :height="6 / zoomLevel" 
+                  />
+                  <rect 
+                    :x="box.coords[0] / scale - 3 / zoomLevel" 
+                    :y="(box.coords[3] / scale) - 3 / zoomLevel" 
+                    :width="6 / zoomLevel" 
+                    :height="6 / zoomLevel" 
+                  />
+                  <rect 
+                    :x="(box.coords[2] / scale) - 3 / zoomLevel" 
+                    :y="(box.coords[3] / scale) - 3 / zoomLevel" 
+                    :width="6 / zoomLevel" 
+                    :height="6 / zoomLevel" 
+                  />
+                </g>
+                <!-- 标签背景 - 缩放补偿 -->
+                <rect
+                  :x="box.coords[0] / scale"
+                  :y="box.coords[1] / scale - 20 / zoomLevel"
+                  :width="getBoxLabelWidth(box) / zoomLevel"
+                  :height="18 / zoomLevel"
+                  :rx="4 / zoomLevel"
+                  class="label-bg"
+                  :style="{ fill: getCategoryColor(box.label) }"
+                />
+                <!-- 标签文本 - 缩放补偿 -->
+                <text
+                  :x="box.coords[0] / scale + 5 / zoomLevel"
+                  :y="box.coords[1] / scale - 6 / zoomLevel"
+                  class="label-text"
+                  :style="{ fontSize: (11 / zoomLevel) + 'px' }"
+                >
+                  #{{ box.maskIndex + 1 }} {{ box.label }} {{ (box.score * 100).toFixed(0) }}%
+                </text>
+              </g>
+            </svg>
+            
+            <!-- 十字聚焦效果 -->
+            <svg 
+              v-if="showFocusCross && focusPosition"
+              class="focus-cross-layer"
+              :width="displaySize.width"
+              :height="displaySize.height"
+            >
+              <!-- 水平线 -->
+              <line 
+                :x1="0" 
+                :y1="focusPosition.y" 
+                :x2="displaySize.width" 
+                :y2="focusPosition.y"
+                class="focus-line"
+              />
+              <!-- 垂直线 -->
+              <line 
+                :x1="focusPosition.x" 
+                :y1="0" 
+                :x2="focusPosition.x" 
+                :y2="displaySize.height"
+                class="focus-line"
+              />
+              <!-- 中心点 -->
+              <circle 
+                :cx="focusPosition.x" 
+                :cy="focusPosition.y" 
+                r="20"
+                class="focus-circle"
+              />
+              <circle 
+                :cx="focusPosition.x" 
+                :cy="focusPosition.y" 
+                r="8"
+                class="focus-center"
+              />
+            </svg>
+            
+            <!-- 交互层(Canvas) -->
+            <canvas
+              ref="interactionCanvas"
+              class="interaction-layer"
+            ></canvas>
+          </div>
+          
+          <!-- 空状态 -->
+          <div v-if="!imageUrl" class="empty-state">
+            <div class="empty-icon-container">
+              <el-icon class="empty-icon"><Picture /></el-icon>
+              <span class="sam3-watermark">SAM 3</span>
+            </div>
+            <h2>开始体验 SAM 3</h2>
+            <p>上传图像，使用文本或点击进行智能分割</p>
+          </div>
+          
+          <!-- 加载状态 -->
+          <div v-if="isLoading" class="loading-overlay">
+            <div class="loading-spinner"></div>
+            <p>{{ loadingText }}</p>
+          </div>
+        </div>
+        
+        <!-- 地图视图容器 -->
+        <div 
+          v-show="viewMode === 'map'"
+          class="map-container"
+          ref="mapContainer"
+        >
+          <div id="leaflet-map" ref="leafletMap" class="leaflet-map"></div>
+          
+          <!-- 地图图例 -->
+          <div class="map-legend" v-if="detectedCategories.length > 0">
+            <h4>图例</h4>
+            <div 
+              v-for="cat in detectedCategories" 
+              :key="cat.label"
+              class="map-legend-item"
+            >
+              <span class="legend-color" :style="{ backgroundColor: cat.color }"></span>
+              <span class="legend-text">{{ cat.label }} ({{ cat.count }})</span>
+            </div>
+          </div>
+          
+          <!-- 地图信息 -->
+          <div class="map-info" v-if="geoInfo">
+            <span>{{ geoInfo.crs || '未知坐标系' }}</span>
+          </div>
+        </div>
+        
+        <!-- 左下角检测目标面板 -->
+        <div class="detection-panel" v-if="detectedCategories.length > 0 && viewMode === 'image'">
+          <div class="detection-panel-header">
+            <span class="panel-title">🎯 检测目标</span>
+            <div class="panel-actions">
+              <el-button size="small" text @click="showAllMasks">全显</el-button>
+              <el-button size="small" text @click="hideAllMasks">全隐</el-button>
+            </div>
+          </div>
+          <div class="detection-categories">
+            <el-collapse v-model="expandedCategories" class="category-tree">
+              <el-collapse-item 
+                v-for="cat in detectedCategories" 
+                :key="cat.label"
+                :name="cat.label"
+              >
+                <template #title>
+                  <div class="category-header" @click.stop>
+                    <div 
+                      class="category-color" 
+                      :style="{ backgroundColor: cat.color }"
+                      @click.stop="openCategoryColorPicker(cat.label)"
+                    ></div>
+                    <span class="category-name">{{ cat.label }}</span>
+                    <span class="category-count">({{ cat.count }})</span>
+                    <el-icon 
+                      class="category-visibility"
+                      @click.stop="toggleCategoryVisibility(cat.label)"
+                    >
+                      <View v-if="cat.visible" />
+                      <Hide v-else />
+                    </el-icon>
+                  </div>
+                </template>
+                <!-- 该类别下的检测目标列表 -->
+                <div class="category-items">
+                  <div 
+                    v-for="item in getCategoryItems(cat.label)"
+                    :key="item.maskIndex"
+                    class="detection-item"
+                    :class="{ 
+                      'item-hidden': !item.visible,
+                      'item-selected': selectedMaskIndex === item.maskIndex,
+                      'item-hovered': hoveredMaskIndex === item.maskIndex
+                    }"
+                    @click="focusOnMask(item.maskIndex)"
+                    @mouseenter="hoveredMaskIndex = item.maskIndex"
+                    @mouseleave="hoveredMaskIndex = -1"
+                  >
+                    <span class="item-index">#{{ item.maskIndex + 1 }}</span>
+                    <span class="item-score">{{ (item.score * 100).toFixed(0) }}%</span>
+                    <el-icon 
+                      class="item-visibility"
+                      @click.stop="toggleMaskVisibility(item.maskIndex)"
+                    >
+                      <View v-if="item.visible" />
+                      <Hide v-else />
+                    </el-icon>
+                  </div>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
+          </div>
+        </div>
+        
+        <!-- 颜色选择器弹窗 -->
+        <el-dialog 
+          v-model="colorPickerVisible" 
+          title="选择颜色" 
+          width="320px"
+          :append-to-body="true"
+          class="color-picker-dialog"
+        >
+          <el-color-picker 
+            v-model="editingColor" 
+            show-alpha 
+            :predefine="predefineColors"
+            size="large"
+          />
+          <template #footer>
+            <el-button @click="colorPickerVisible = false">取消</el-button>
+            <el-button type="primary" @click="applyColor">确定</el-button>
+          </template>
+        </el-dialog>
+        
+        <!-- 标准化处理配置面板 - 自定义弹窗 -->
+        <Teleport to="body">
+          <Transition name="modal-fade">
+            <div v-if="processingPanelVisible" class="custom-modal-overlay" @click.self="processingPanelVisible = false">
+              <div class="custom-modal processing-modal">
+                <!-- 弹框头部 -->
+                <div class="custom-modal-header">
+                  <h3 class="custom-modal-title">🔧 标准化处理配置</h3>
+                  <button class="custom-modal-close" @click="processingPanelVisible = false">
+                    <el-icon><Close /></el-icon>
+                  </button>
+                </div>
+                
+                <!-- 弹框内容 -->
+                <div class="custom-modal-body">
+                  <!-- 预设选择 -->
+                  <div class="modal-section">
+                    <h4 class="modal-section-title">🎯 处理预设</h4>
+                    <div class="preset-buttons">
+                      <button 
+                        v-for="preset in ['default', 'buildings', 'roads', 'water']" 
+                        :key="preset"
+                        class="preset-btn"
+                        :class="{ active: processingPreset === preset }"
+                        @click="processingPreset = preset"
+                      >
+                        {{ { default: '默认', buildings: '建筑物', roads: '道路', water: '水体' }[preset] }}
+                      </button>
+                    </div>
+                    <p class="modal-hint">{{ presetDescriptions[processingPreset] }}</p>
+                  </div>
+                  
+                  <div class="modal-divider"></div>
+                  
+                  <!-- 掩膜预处理参数 -->
+                  <div class="modal-section">
+                    <div class="modal-section-header">
+                      <h4 class="modal-section-title">🔬 掩膜预处理</h4>
+                      <label class="custom-switch">
+                        <input type="checkbox" v-model="processingConfig.morphology_enabled">
+                        <span class="switch-slider"></span>
+                      </label>
+                    </div>
+                    <div class="modal-grid" v-if="processingConfig.morphology_enabled">
+                      <div class="modal-field">
+                        <label class="modal-label">形态学核大小</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.morphology_kernel_size" 
+                          :min="1" 
+                          :max="15" 
+                          step="2"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">最小面积(px)</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.min_area_pixels" 
+                          :min="0" 
+                          :max="10000"
+                          step="10"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">填充孔洞</label>
+                        <label class="custom-switch">
+                          <input type="checkbox" v-model="processingConfig.fill_holes">
+                          <span class="switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="modal-field" v-if="processingConfig.fill_holes">
+                        <label class="modal-label">最大孔洞面积</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.max_hole_area" 
+                          :min="0" 
+                          :max="5000"
+                          step="50"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div class="modal-divider"></div>
+                  
+                  <!-- 几何优化参数 -->
+                  <div class="modal-section">
+                    <h4 class="modal-section-title">📐 几何优化</h4>
+                    <div class="modal-grid">
+                      <div class="modal-field">
+                        <label class="modal-label">简化容差(px)</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.simplify_tolerance" 
+                          :min="0" 
+                          :max="10" 
+                          step="0.1"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">平滑迭代</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.smooth_iterations" 
+                          :min="0" 
+                          :max="10" 
+                          step="1"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">平滑因子</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.smooth_factor" 
+                          :min="0" 
+                          :max="1" 
+                          step="0.05"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">
+                          直角化
+                          <span class="modal-tip" title="适用于建筑物等直角边缘地物">?</span>
+                        </label>
+                        <label class="custom-switch">
+                          <input type="checkbox" v-model="processingConfig.regularize_enabled">
+                          <span class="switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="modal-field" v-if="processingConfig.regularize_enabled">
+                        <label class="modal-label">直角阈值(°)</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.regularize_threshold" 
+                          :min="1" 
+                          :max="30" 
+                          step="1"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div class="modal-divider"></div>
+                  
+                  <!-- 拓扑处理参数 -->
+                  <div class="modal-section">
+                    <h4 class="modal-section-title">🔗 拓扑处理</h4>
+                    <div class="modal-grid">
+                      <div class="modal-field">
+                        <label class="modal-label">移除重叠</label>
+                        <label class="custom-switch">
+                          <input type="checkbox" v-model="processingConfig.remove_overlaps">
+                          <span class="switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">填充间隙</label>
+                        <label class="custom-switch">
+                          <input type="checkbox" v-model="processingConfig.fill_gaps">
+                          <span class="switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="modal-field" v-if="processingConfig.fill_gaps">
+                        <label class="modal-label">间隙阈值(px)</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.gap_threshold" 
+                          :min="0" 
+                          :max="50"
+                          step="1"
+                        />
+                      </div>
+                      <div class="modal-field">
+                        <label class="modal-label">合并相邻</label>
+                        <label class="custom-switch">
+                          <input type="checkbox" v-model="processingConfig.merge_adjacent">
+                          <span class="switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="modal-field" v-if="processingConfig.merge_adjacent">
+                        <label class="modal-label">合并距离</label>
+                        <input 
+                          type="number" 
+                          class="modal-input"
+                          v-model.number="processingConfig.merge_distance" 
+                          :min="0" 
+                          :max="20"
+                          step="0.5"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <!-- 处理进度 -->
+                  <div v-if="isProcessing" class="modal-progress">
+                    <div class="progress-bar">
+                      <div class="progress-fill" :style="{ width: processingProgress + '%' }"></div>
+                    </div>
+                    <p class="progress-text">{{ processingMessage }}</p>
+                  </div>
+                  
+                  <!-- 处理结果 -->
+                  <div v-if="lastProcessingResult" class="modal-result">
+                    <div 
+                      class="result-alert"
+                      :class="lastProcessingResult.success ? 'result-success' : 'result-error'"
+                    >
+                      <span class="result-icon">{{ lastProcessingResult.success ? '✓' : '✗' }}</span>
+                      <div class="result-content">
+                        <strong>{{ lastProcessingResult.success ? '处理完成' : '处理失败' }}</strong>
+                        <p>{{ lastProcessingResult.message }}</p>
+                      </div>
+                    </div>
+                    <div v-if="lastProcessingResult.quality_report" class="quality-report">
+                      <h5>📊 质量报告</h5>
+                      <div class="report-grid">
+                        <div class="report-item">
+                          <span class="report-label">总要素</span>
+                          <span class="report-value">{{ lastProcessingResult.quality_report.total_features }}</span>
+                        </div>
+                        <div class="report-item">
+                          <span class="report-label">有效要素</span>
+                          <span class="report-value">{{ lastProcessingResult.quality_report.valid_features }}</span>
+                        </div>
+                        <div class="report-item">
+                          <span class="report-label">平均顶点</span>
+                          <span class="report-value">{{ lastProcessingResult.quality_report.avg_vertices?.toFixed(1) || 'N/A' }}</span>
+                        </div>
+                        <div class="report-item">
+                          <span class="report-label">平均面积</span>
+                          <span class="report-value">{{ lastProcessingResult.quality_report.avg_area?.toFixed(0) || 'N/A' }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                
+                <!-- 弹框底部 -->
+                <div class="custom-modal-footer">
+                  <button class="modal-btn modal-btn-default" @click="resetProcessingConfig">重置配置</button>
+                  <button class="modal-btn modal-btn-default" @click="processingPanelVisible = false">关闭</button>
+                  <button 
+                    class="modal-btn modal-btn-primary" 
+                    :disabled="isProcessing"
+                    @click="runProcessing"
+                  >
+                    <span v-if="isProcessing" class="btn-loading"></span>
+                    <span v-else>🔄</span>
+                    执行处理
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Transition>
+        </Teleport>
+      </main>
+
+      <!-- 右侧信息面板 -->
+      <aside class="info-panel">
+        <!-- SAM 3 特性介绍 -->
+        <div class="info-section highlight">
+          <h3>🚀 SAM 3 功能</h3>
+          <div class="feature-cards">
+            <div class="feature-card">
+              <div class="feature-icon">📝</div>
+              <div class="feature-content">
+                <strong>文本语义分割</strong>
+                <p>直接理解自然语言描述，识别指定目标</p>
+              </div>
+            </div>
+            <div class="feature-card">
+              <div class="feature-icon">🗺️</div>
+              <div class="feature-content">
+                <strong>GeoTIFF 支持</strong>
+                <p>读取遥感影像坐标，输出矢量 GeoJSON</p>
+              </div>
+            </div>
+            <div class="feature-card">
+              <div class="feature-icon">🎯</div>
+              <div class="feature-content">
+                <strong>多类别识别</strong>
+                <p>同时识别多种目标，分类显示结果</p>
+              </div>
+            </div>
+            <div class="feature-card">
+              <div class="feature-icon">🌍</div>
+              <div class="feature-content">
+                <strong>多语言支持</strong>
+                <p>支持中英文等多种语言描述</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <el-divider />
+
+        <!-- 使用技巧 -->
+        <div class="info-section">
+          <h3>💡 使用技巧</h3>
+          <ul class="tips-list">
+            <li>
+              <strong>文本分割:</strong> 使用简洁明确的描述，如 "建筑物" 或 "道路"
+            </li>
+            <li>
+              <strong>多类别:</strong> 可同时选择多个类别，用逗号分隔
+            </li>
+            <li>
+              <strong>GeoTIFF:</strong> 上传 TIF 遥感影像，结果可导出为 GeoJSON
+            </li>
+          </ul>
+        </div>
+
+        <el-divider />
+
+        <!-- 图例和过滤控制 -->
+        <div class="info-section legend-section" v-if="detectedCategories.length > 0">
+          <h3>🏷️ 识别结果图例</h3>
+          
+          <!-- 置信率过滤 -->
+          <div class="confidence-filter">
+            <div class="filter-label">
+              <span>置信率过滤</span>
+              <span class="filter-value">{{ confidenceRange[0] }}% - {{ confidenceRange[1] }}%</span>
+            </div>
+            <el-slider 
+              v-model="confidenceRange" 
+              range 
+              :min="0" 
+              :max="100"
+              :step="5"
+              :marks="{ 0: '0%', 50: '50%', 100: '100%' }"
+            />
+          </div>
+          
+          <!-- 简化参数（仅 GeoTIFF） -->
+          <div class="simplify-control" v-if="isGeoTiff">
+            <div class="filter-label">
+              <span>边界简化</span>
+              <span class="filter-value">
+                {{ simplifyMode === 'auto' ? '自动' : simplifyMode === 'none' ? '不简化' : simplifyTolerance + ' 米' }}
+              </span>
+            </div>
+            <el-radio-group v-model="simplifyMode" size="small" class="simplify-mode">
+              <el-radio-button value="auto">自动</el-radio-button>
+              <el-radio-button value="none">精确</el-radio-button>
+              <el-radio-button value="custom">自定义</el-radio-button>
+            </el-radio-group>
+            <el-slider 
+              v-if="simplifyMode === 'custom'"
+              v-model="simplifyTolerance" 
+              :min="0" 
+              :max="10"
+              :step="0.1"
+              :format-tooltip="(val) => val + ' 米'"
+              class="simplify-slider"
+            />
+          </div>
+          
+          <!-- 类别图例（简洁版） -->
+          <div class="category-legend">
+            <div class="legend-header">
+              <span>类别图例</span>
+              <div class="legend-actions-inline">
+                <el-button size="small" text @click="showAllCategories">全显</el-button>
+                <el-button size="small" text @click="hideAllCategories">全隐</el-button>
+              </div>
+            </div>
+            <div class="legend-items">
+              <div 
+                v-for="cat in detectedCategories" 
+                :key="cat.label"
+                class="legend-item-compact"
+                :class="{ 'legend-hidden': !cat.visible }"
+                @click="toggleCategoryVisibility(cat.label)"
+              >
+                <div class="legend-color-dot" :style="{ backgroundColor: cat.color }"></div>
+                <span class="legend-name">{{ cat.label }}</span>
+                <span class="legend-count">{{ cat.count }}</span>
+                <el-icon class="legend-toggle">
+                  <View v-if="cat.visible" />
+                  <Hide v-else />
+                </el-icon>
+              </div>
+            </div>
+          </div>
+          
+          <!-- GeoJSON 导出 (仅 GeoTIFF) -->
+          <div v-if="geojsonResult" class="geojson-export">
+            <el-divider />
+            <div class="export-header">
+              <el-icon><MapLocation /></el-icon>
+              <span>矢量结果 (GeoJSON)</span>
+            </div>
+            <div class="export-info">
+              <span>{{ geojsonResult.features?.length || 0 }} 个要素</span>
+              <span v-if="geoInfo?.crs">· {{ geoInfo.crs }}</span>
+              <span v-if="geojsonResult.processing_info?.pipeline_version" class="pipeline-badge">
+                · 已处理
+              </span>
+            </div>
+            <div class="export-actions">
+              <el-button 
+                type="primary" 
+                size="small" 
+                @click="downloadGeoJSON"
+              >
+                <el-icon><Download /></el-icon>
+                下载 GeoJSON
+              </el-button>
+              <el-button 
+                size="small" 
+                @click="copyGeoJSON"
+              >
+                复制到剪贴板
+              </el-button>
+            </div>
+            
+            <!-- 标准化处理按钮 -->
+            <el-button 
+              class="processing-btn"
+              type="success"
+              size="default"
+              @click="openProcessingPanel"
+            >
+              <el-icon><Setting /></el-icon>
+              标准化处理
+            </el-button>
+          </div>
+        </div>
+
+        <el-divider v-if="detectedCategories.length > 0" />
+
+        <!-- 分割历史 -->
+        <div class="info-section" v-if="segmentHistory.length > 0">
+          <h3>📜 历史记录</h3>
+          <div class="history-list">
+            <div 
+              v-for="(item, idx) in segmentHistory" 
+              :key="idx"
+              class="history-item"
+              @click="restoreHistory(item)"
+            >
+              <img :src="item.thumbnail" class="history-thumb" />
+              <div class="history-info">
+                <span class="history-prompt">{{ item.prompt }}</span>
+                <span class="history-time">{{ item.time }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  UploadFilled,
+  Aim,
+  FullScreen,
+  Close,
+  Picture,
+  ChatDotRound,
+  Search,
+  InfoFilled,
+  Download,
+  ZoomIn,
+  ZoomOut,
+  Check,
+  View,
+  Hide,
+  Location,
+  MapLocation,
+  Setting,
+  Refresh,
+  QuestionFilled
+} from '@element-plus/icons-vue'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+
+// ==================== 状态 ====================
+const imageUrl = ref(null)
+const imageFile = ref(null)
+const imageSize = ref({ width: 0, height: 0 })
+const displaySize = ref({ width: 0, height: 0 })
+const scale = ref(1)
+
+// 缩放和平移
+const zoomLevel = ref(1)
+const panOffset = ref({ x: 0, y: 0 })
+const isPanning = ref(false)
+const panStart = ref({ x: 0, y: 0 })
+const canvasArea = ref(null)
+
+// 文本分割
+const textPrompt = ref('')
+const selectedCategories = ref([])  // 多选的类别
+
+// 分类词库 - 大类和小类
+const categoryGroups = [
+  {
+    name: '遥感地物',
+    icon: '🛰️',
+    color: '#8b5cf6',
+    items: [
+      { text: '建筑物', icon: '🏢' },
+      { text: '道路', icon: '🛣️' },
+      { text: '水体', icon: '💧' },
+      { text: '植被', icon: '🌲' },
+      { text: '农田', icon: '🌾' },
+      { text: '桥梁', icon: '🌉' },
+      { text: '停车场', icon: '🅿️' },
+      { text: '机场', icon: '✈️' },
+      { text: '港口', icon: '⚓' },
+    ]
+  },
+  {
+    name: '交通工具',
+    icon: '🚗',
+    color: '#f59e0b',
+    items: [
+      { text: '汽车', icon: '🚗' },
+      { text: '卡车', icon: '🚚' },
+      { text: '公交车', icon: '🚌' },
+      { text: '飞机', icon: '✈️' },
+      { text: '船舶', icon: '🚢' },
+      { text: '火车', icon: '🚂' },
+      { text: '摩托车', icon: '🏍️' },
+      { text: '自行车', icon: '🚲' },
+    ]
+  },
+  {
+    name: '自然景观',
+    icon: '🏔️',
+    color: '#10b981',
+    items: [
+      { text: '山脉', icon: '🏔️' },
+      { text: '森林', icon: '🌳' },
+      { text: '河流', icon: '🏞️' },
+      { text: '湖泊', icon: '🌊' },
+      { text: '草地', icon: '🌿' },
+      { text: '沙漠', icon: '🏜️' },
+      { text: '海滩', icon: '🏖️' },
+      { text: '岛屿', icon: '🏝️' },
+    ]
+  },
+  {
+    name: '人物动物',
+    icon: '👤',
+    color: '#ec4899',
+    items: [
+      { text: 'person', icon: '👤' },
+      { text: 'face', icon: '😀' },
+      { text: 'hand', icon: '✋' },
+      { text: 'cat', icon: '🐱' },
+      { text: 'dog', icon: '🐕' },
+      { text: 'bird', icon: '🐦' },
+      { text: 'horse', icon: '🐴' },
+      { text: 'cow', icon: '🐄' },
+    ]
+  },
+  {
+    name: '日常物品',
+    icon: '📦',
+    color: '#3b82f6',
+    items: [
+      { text: 'chair', icon: '🪑' },
+      { text: 'table', icon: '🪑' },
+      { text: 'bottle', icon: '🍾' },
+      { text: 'cup', icon: '🥤' },
+      { text: 'phone', icon: '📱' },
+      { text: 'laptop', icon: '💻' },
+      { text: 'book', icon: '📚' },
+      { text: 'bag', icon: '👜' },
+    ]
+  }
+]
+
+// 为类别生成独特颜色（基于索引，使用黄金角度分布）
+const generateCategoryColor = (index) => {
+  const goldenAngle = 137.508
+  const hue = (index * goldenAngle) % 360
+  const saturation = 65 + (index % 3) * 10  // 65-85%
+  const lightness = 45 + (index % 2) * 10   // 45-55%
+  return `hsl(${hue}, ${saturation}%, ${lightness}%)`
+}
+
+// 类别颜色映射 - 每个子类别不同颜色
+const categoryColorMap = computed(() => {
+  const map = {}
+  let colorIndex = 0
+  categoryGroups.forEach(group => {
+    group.items.forEach(item => {
+      map[item.text] = generateCategoryColor(colorIndex)
+      colorIndex++
+    })
+  })
+  return map
+})
+
+// 获取类别颜色（优先使用用户自定义颜色）
+const getCategoryColor = (label) => {
+  // 优先使用用户自定义颜色
+  if (categoryColors.value[label]) {
+    return categoryColors.value[label]
+  }
+  return categoryColorMap.value[label] || generateCategoryColor(Object.keys(categoryColorMap.value).length)
+}
+
+// 快捷预设（常用的几个）
+const quickPresets = [
+  { text: '建筑物', icon: '🏢' },
+  { text: '道路', icon: '🛣️' },
+  { text: '车辆', icon: '🚗' },
+  { text: 'person', icon: '👤' },
+]
+
+// 交互式分割
+const interactiveEnabled = ref(false)  // 默认关闭
+const interactionMode = ref('point')
+const promptPoints = ref([])
+const promptBox = ref(null)
+
+// 加载状态
+const isLoading = ref(false)
+const loadingText = ref('')
+const isSegmenting = ref(false)
+const currentMode = ref('')
+
+// 分割结果
+const segmentResult = ref(null)
+const selectedMaskIndex = ref(0)
+const segmentHistory = ref([])
+
+// 显示控制
+const showBoxes = ref(true)         // 显示检测框
+const showMasks = ref(true)         // 显示掩膜
+const hoveredBoxIndex = ref(-1)     // 悬停的框索引
+const hoveredMaskIndex = ref(-1)    // 悬停的掩膜索引
+
+// 置信率过滤
+const confidenceRange = ref([0, 100])  // 置信率范围 0-100%
+
+// 图例控制 - 记录每个类别的显隐状态
+const categoryVisibility = ref({})  // { '建筑物': true, '道路': false, ... }
+
+// 单个掩膜的可见性和颜色控制
+const maskVisibility = ref({})      // { 0: true, 1: false, ... }
+const maskColors = ref({})          // { 0: '#ff0000', 1: '#00ff00', ... }
+const categoryColors = ref({})      // 自定义类别颜色 { '建筑物': '#ff0000', ... }
+
+// 简化参数控制
+const simplifyMode = ref('auto')    // 'auto' | 'none' | 'custom'
+const simplifyTolerance = ref(1.0)  // 自定义简化容差
+
+// 左下角面板
+const expandedCategories = ref([])  // 展开的类别列表
+
+// 颜色选择器
+const colorPickerVisible = ref(false)
+const editingMaskIndex = ref(-1)
+const editingCategoryLabel = ref('')  // 正在编辑的类别
+const editingColor = ref('#8b5cf6')
+const predefineColors = [
+  '#8b5cf6', '#f59e0b', '#10b981', '#ec4899', '#3b82f6',
+  '#ef4444', '#14b8a6', '#f97316', '#8b5cf6', '#06b6d4',
+  '#84cc16', '#a855f7', '#f43f5e', '#22c55e', '#0ea5e9'
+]
+
+// 标准化处理面板
+const processingPanelVisible = ref(false)
+const processingPreset = ref('default')
+const isProcessing = ref(false)
+const processingProgress = ref(0)
+const processingMessage = ref('')
+const lastProcessingResult = ref(null)
+
+// 预设描述
+const presetDescriptions = {
+  default: '默认配置，适用于一般地物提取',
+  buildings: '建筑物提取优化，启用直角化，适合提取房屋、厂房等',
+  roads: '道路提取优化，更多平滑迭代，适合提取道路、河流等线状地物',
+  water: '水体提取优化，更大简化容差，适合提取湖泊、水库等面状水体'
+}
+
+// 处理配置
+const processingConfig = ref({
+  // 掩膜预处理
+  morphology_enabled: true,
+  morphology_kernel_size: 3,
+  min_area_pixels: 100,
+  fill_holes: true,
+  max_hole_area: 500,
+  
+  // 几何优化
+  simplify_tolerance: 1.0,
+  smooth_iterations: 2,
+  smooth_factor: 0.3,
+  regularize_enabled: false,
+  regularize_threshold: 15,
+  
+  // 拓扑处理
+  remove_overlaps: true,
+  fill_gaps: false,
+  gap_threshold: 5,
+  merge_adjacent: false,
+  merge_distance: 2.0
+})
+
+// 默认配置备份（用于重置）
+const defaultProcessingConfig = JSON.parse(JSON.stringify(processingConfig.value))
+
+// 十字聚焦效果
+const focusPosition = ref(null)     // { x, y } 聚焦位置
+const showFocusCross = ref(false)   // 是否显示十字
+
+// DOM refs
+const canvasContainer = ref(null)
+const imageEl = ref(null)
+const interactionCanvas = ref(null)
+const uploadRef = ref(null)
+
+// 绘制框选状态
+const isDrawingBox = ref(false)
+const boxStart = ref({ x: 0, y: 0 })
+const boxEnd = ref({ x: 0, y: 0 })
+
+// 示例图像 (可根据实际情况配置)
+const sampleImages = [
+  // { name: '城市', thumb: '/samples/city.jpg', url: '/samples/city.jpg' },
+  // { name: '卡车', thumb: '/samples/truck.jpg', url: '/samples/truck.jpg' },
+]
+
+// ==================== 计算属性 ====================
+const statusType = computed(() => {
+  if (isLoading.value || isSegmenting.value) return 'warning'
+  if (imageUrl.value) return 'success'
+  return 'info'
+})
+
+const statusText = computed(() => {
+  if (isLoading.value) return loadingText.value
+  if (isSegmenting.value) return '分割中...'
+  if (imageUrl.value) return 'SAM 3 就绪'
+  return '等待上传'
+})
+
+const bestScore = computed(() => {
+  if (!segmentResult.value) return 0
+  const score = segmentResult.value.best_score || 
+                segmentResult.value.masks?.[selectedMaskIndex.value]?.score || 0
+  return (score * 100).toFixed(1)
+})
+
+const currentMaskUrl = computed(() => {
+  if (!segmentResult.value) return null
+  
+  // 合并掩膜
+  if (segmentResult.value.combined_mask) {
+    return `data:image/png;base64,${segmentResult.value.combined_mask}`
+  }
+  
+  const mask = segmentResult.value.masks?.[selectedMaskIndex.value]
+  return mask ? `data:image/png;base64,${mask.mask}` : null
+})
+
+const displayBoxes = computed(() => {
+  if (!segmentResult.value?.boxes || !imageUrl.value) return []
+  
+  // 支持多类别识别，每个框有独立的 label
+  const labels = segmentResult.value.labels || []
+  
+  return segmentResult.value.boxes.map((box, idx) => ({
+    coords: Array.isArray(box) ? box : [box.x1 || 0, box.y1 || 0, box.x2 || 0, box.y2 || 0],
+    label: labels[idx] || segmentResult.value.text || 'object',
+    score: segmentResult.value.masks?.[idx]?.score || 0,
+    maskIndex: idx  // 记录原始索引，用于掩膜颜色对应
+  }))
+})
+
+// 过滤后的检测框 - 根据置信率和类别可见性过滤
+const filteredBoxes = computed(() => {
+  const minConf = confidenceRange.value[0] / 100
+  const maxConf = confidenceRange.value[1] / 100
+  
+  return displayBoxes.value.filter(box => {
+    // 置信率过滤
+    if (box.score < minConf || box.score > maxConf) return false
+    // 类别可见性过滤
+    if (categoryVisibility.value[box.label] === false) return false
+    return true
+  })
+})
+
+// 过滤后的掩膜 - 与框保持同步
+const filteredMasks = computed(() => {
+  if (!segmentResult.value?.masks) return []
+  
+  const minConf = confidenceRange.value[0] / 100
+  const maxConf = confidenceRange.value[1] / 100
+  const labels = segmentResult.value.labels || []
+  
+  return segmentResult.value.masks
+    .map((mask, idx) => {
+      const label = labels[idx] || segmentResult.value.text || 'object'
+      return {
+        url: `data:image/png;base64,${mask.mask}`,
+        score: mask.score || 0,
+        label: label,
+        maskIndex: idx,
+        color: getCategoryColor(label)  // 使用类别颜色
+      }
+    })
+    .filter(mask => {
+      // 置信率过�?
+      if (mask.score < minConf || mask.score > maxConf) return false
+      // 类别可见性过�?
+      if (categoryVisibility.value[mask.label] === false) return false
+      // 单个掩膜可见性过�?
+      if (maskVisibility.value[mask.maskIndex] === false) return false
+      return true
+    })
+})
+
+// 生成独立颜色（每个目标不同颜色）
+const generateDistinctColor = (index) => {
+  // 使用黄金角度分布生成颜色，确保相邻颜色差异大
+  const goldenAngle = 137.508
+  const hue = (index * goldenAngle) % 360
+  const saturation = 70 + (index % 3) * 10  // 70-90%
+  const lightness = 50 + (index % 2) * 10   // 50-60%
+  return `hsl(${hue}, ${saturation}%, ${lightness}%)`
+}
+
+// 获取掩膜颜色（优先使用用户自定义颜色�?
+const getMaskColor = (maskIndex) => {
+  if (maskColors.value[maskIndex]) {
+    return maskColors.value[maskIndex]
+  }
+  return generateDistinctColor(maskIndex)
+}
+
+// 掩膜列表项（用于显示�?
+const maskListItems = computed(() => {
+  if (!segmentResult.value?.masks) return []
+  
+  const labels = segmentResult.value.labels || []
+  
+  return segmentResult.value.masks.map((mask, idx) => {
+    const label = labels[idx] || segmentResult.value.text || 'object'
+    return {
+      maskIndex: idx,
+      label: label,
+      score: mask.score || 0,
+      color: getCategoryColor(label),  // 使用类别颜色
+      visible: maskVisibility.value[idx] !== false
+    }
+  })
+})
+
+// 获取识别结果中的所有类别统�?
+const detectedCategories = computed(() => {
+  if (!displayBoxes.value.length) return []
+  
+  const categoryMap = {}
+  displayBoxes.value.forEach(box => {
+    if (!categoryMap[box.label]) {
+      categoryMap[box.label] = {
+        label: box.label,
+        count: 0,
+        scores: [],
+        color: getCategoryColor(box.label),
+        visible: categoryVisibility.value[box.label] !== false
+      }
+    }
+    categoryMap[box.label].count++
+    categoryMap[box.label].scores.push(box.score)
+  })
+  
+  // 计算平均置信�?
+  return Object.values(categoryMap).map(cat => ({
+    ...cat,
+    avgScore: cat.scores.reduce((a, b) => a + b, 0) / cat.scores.length,
+    minScore: Math.min(...cat.scores),
+    maxScore: Math.max(...cat.scores)
+  }))
+})
+
+// ==================== 掩膜颜色和可见性控�?====================
+
+// 切换单个掩膜可见�?
+const toggleMaskVisibility = (maskIndex) => {
+  maskVisibility.value = {
+    ...maskVisibility.value,
+    [maskIndex]: maskVisibility.value[maskIndex] === false ? true : false
+  }
+}
+
+// 显示所有掩�?
+const showAllMasks = () => {
+  const newVisibility = {}
+  segmentResult.value?.masks?.forEach((_, idx) => {
+    newVisibility[idx] = true
+  })
+  maskVisibility.value = newVisibility
+}
+
+// 隐藏所有掩�?
+const hideAllMasks = () => {
+  const newVisibility = {}
+  segmentResult.value?.masks?.forEach((_, idx) => {
+    newVisibility[idx] = false
+  })
+  maskVisibility.value = newVisibility
+}
+
+// 打开颜色选择�?
+const openColorPicker = (maskIndex) => {
+  editingMaskIndex.value = maskIndex
+  editingCategoryLabel.value = ''  // 清除类别模式
+  editingColor.value = getMaskColor(maskIndex)
+  colorPickerVisible.value = true
+}
+
+// 聚焦到掩膜（带十字效果）
+const focusOnMask = (maskIndex) => {
+  selectedMaskIndex.value = maskIndex
+  
+  // 获取对应框的中心�?
+  const box = displayBoxes.value.find(b => b.maskIndex === maskIndex)
+  if (box && box.coords) {
+    const centerX = (box.coords[0] + box.coords[2]) / 2 / scale.value
+    const centerY = (box.coords[1] + box.coords[3]) / 2 / scale.value
+    
+    focusPosition.value = { x: centerX, y: centerY }
+    showFocusCross.value = true
+    
+    // 2秒后隐藏十字
+    setTimeout(() => {
+      showFocusCross.value = false
+    }, 2000)
+  }
+  
+  ElMessage.info(`已聚焦目�?#${maskIndex + 1}`)
+}
+
+// 切换类别可见�?
+const toggleCategoryVisibility = (label) => {
+  categoryVisibility.value = {
+    ...categoryVisibility.value,
+    [label]: categoryVisibility.value[label] === false ? true : false
+  }
+}
+
+// 显示所有类�?
+const showAllCategories = () => {
+  const newVisibility = {}
+  detectedCategories.value.forEach(cat => {
+    newVisibility[cat.label] = true
+  })
+  categoryVisibility.value = newVisibility
+}
+
+// 隐藏所有类�?
+const hideAllCategories = () => {
+  const newVisibility = {}
+  detectedCategories.value.forEach(cat => {
+    newVisibility[cat.label] = false
+  })
+  categoryVisibility.value = newVisibility
+}
+
+// 获取指定类别下的所有检测目�?
+const getCategoryItems = (label) => {
+  return maskListItems.value.filter(item => item.label === label)
+}
+
+// 打开类别颜色选择�?
+const openCategoryColorPicker = (label) => {
+  editingCategoryLabel.value = label
+  editingMaskIndex.value = -1  // 标记为类别编辑模�?
+  editingColor.value = getCategoryColor(label)
+  colorPickerVisible.value = true
+}
+
+// 应用颜色（支持类别和单个掩膜�?
+const applyColor = () => {
+  if (editingCategoryLabel.value) {
+    // 类别颜色
+    categoryColors.value = {
+      ...categoryColors.value,
+      [editingCategoryLabel.value]: editingColor.value
+    }
+    editingCategoryLabel.value = ''
+  } else if (editingMaskIndex.value >= 0) {
+    // 单个掩膜颜色（保留但不常用）
+    maskColors.value = {
+      ...maskColors.value,
+      [editingMaskIndex.value]: editingColor.value
+    }
+  }
+  colorPickerVisible.value = false
+}
+
+// 缩放样式计算 - 移除 transition 保证跟手
+const zoomableStyle = computed(() => {
+  let cursor = 'grab'
+  if (isPanning.value) {
+    cursor = 'grabbing'
+  } else if (interactiveEnabled.value) {
+    cursor = 'crosshair'
+  }
+  
+  return {
+    transform: `translate(${panOffset.value.x}px, ${panOffset.value.y}px) scale(${zoomLevel.value})`,
+    transformOrigin: 'center center',
+    cursor
+  }
+})
+
+// ==================== 缩放控制方法 ====================
+const zoomIn = () => {
+  zoomLevel.value = Math.min(zoomLevel.value * 1.25, 5)
+}
+
+const zoomOut = () => {
+  zoomLevel.value = Math.max(zoomLevel.value / 1.25, 0.25)
+}
+
+const resetZoom = () => {
+  zoomLevel.value = 1
+  panOffset.value = { x: 0, y: 0 }
+}
+
+const handleWheel = (e) => {
+  if (!imageUrl.value) return
+  
+  const delta = e.deltaY > 0 ? 0.9 : 1.1
+  const newZoom = Math.max(0.25, Math.min(5, zoomLevel.value * delta))
+  
+  // 以鼠标位置为中心缩放
+  if (canvasContainer.value) {
+    const rect = canvasContainer.value.getBoundingClientRect()
+    // 鼠标相对于容器中心的偏移
+    const mouseX = e.clientX - rect.left - rect.width / 2
+    const mouseY = e.clientY - rect.top - rect.height / 2
+    
+    // 计算新的平移值，使鼠标下的点保持不变
+    const zoomRatio = newZoom / zoomLevel.value
+    panOffset.value = {
+      x: mouseX - (mouseX - panOffset.value.x) * zoomRatio,
+      y: mouseY - (mouseY - panOffset.value.y) * zoomRatio
+    }
+  }
+  
+  zoomLevel.value = newZoom
+}
+
+// ==================== 方法 ====================
+
+// 类别选择处理
+const toggleCategory = (text) => {
+  const idx = selectedCategories.value.indexOf(text)
+  if (idx > -1) {
+    selectedCategories.value.splice(idx, 1)
+  } else {
+    selectedCategories.value.push(text)
+  }
+}
+
+const onCategoryChange = () => {
+  // 当下拉选择变化时，可以在这里添加额外逻辑
+}
+
+// 设置文本提示（保留向后兼容）
+const setTextPrompt = (text) => {
+  textPrompt.value = text
+}
+
+// GeoTIFF 相关状�?
+const geoInfo = ref(null)       // GeoTIFF 地理信息
+const mapBounds = ref(null)     // 地图边界
+const isGeoTiff = ref(false)    // 是否�?GeoTIFF 文件
+const geojsonResult = ref(null) // GeoJSON 分割结果
+const viewMode = ref('image')   // 'image' �?'map'
+const currentProcessingMode = ref('auto')  // 当前处理模式: auto/downsample/tiling
+
+// 进度信息
+const progressInfo = ref({
+  stage: '',
+  stage_progress: 0,
+  overall_progress: 0,
+  message: '',
+  total_tiles: 0,
+  current_tile: 0,
+  total_targets: 0,
+  current_target: 0,
+  is_running: false,
+  is_complete: false,
+  error: null
+})
+let progressTimer = null  // 进度轮询定时�?
+
+// 轮询任务状�?
+const pollTaskStatus = (taskId) => {
+  return new Promise((resolve, reject) => {
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/task/${taskId}`)
+        const data = await response.json()
+        
+        if (!data.success) {
+          reject(new Error(data.message || '获取任务状态失败'))
+          return
+        }
+        
+        // 更新进度信息
+        progressInfo.value.overall_progress = data.progress || 0
+        progressInfo.value.stage = data.stage || ''
+        progressInfo.value.message = data.message || ''
+        
+        if (data.status === 'completed') {
+          // 任务完成
+          if (data.result) {
+            resolve(data.result)
+          } else {
+            reject(new Error('任务完成但没有结果'))
+          }
+        } else if (data.status === 'failed') {
+          // 任务失败
+          reject(new Error(data.error || data.message || '任务失败'))
+        } else {
+          // 继续轮询
+          setTimeout(poll, 500)
+        }
+      } catch (error) {
+        console.error('轮询任务状态失败', error)
+        reject(error)
+      }
+    }
+    
+    // 开始轮询
+    poll()
+  })
+}
+
+// 开始进度监控
+const startProgressMonitor = () => {
+  // 重置进度
+  progressInfo.value = {
+    stage: '提交任务',
+    stage_progress: 0,
+    overall_progress: 0,
+    message: '正在提交处理任务...',
+    total_tiles: 0,
+    current_tile: 0,
+    total_targets: 0,
+    current_target: 0,
+    is_running: true,
+    is_complete: false,
+    error: null
+  }
+}
+
+// 停止进度（完成或失败�?
+const stopProgressMonitor = (success = true, result = null) => {
+  if (progressTimer) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+  
+  if (success && result) {
+    progressInfo.value.overall_progress = 100
+    progressInfo.value.stage = '完成'
+    progressInfo.value.message = `检测到 ${result.count || 0} 个目标`
+    progressInfo.value.is_complete = true
+    progressInfo.value.is_running = false
+    
+    // 3秒后隐藏进度�?
+    setTimeout(() => {
+      progressInfo.value.stage = ''
+    }, 3000)
+  } else {
+    progressInfo.value.error = true
+    progressInfo.value.is_running = false
+    progressInfo.value.stage = '处理失败'
+    progressInfo.value.message = '分割处理出错'
+    
+    // 5秒后隐藏进度�?
+    setTimeout(() => {
+      progressInfo.value.stage = ''
+      progressInfo.value.error = null
+    }, 5000)
+  }
+}
+
+// 地图相关
+const mapContainer = ref(null)  // 地图容器引用
+const leafletMap = ref(null)    // Leaflet 地图 DOM 引用
+let mapInstance = null          // Leaflet 地图实例
+let geojsonLayer = null         // GeoJSON 图层
+let imageOverlay = null         // 图像叠加�?
+
+// 初始化地�?
+const initMap = async () => {
+  if (!leafletMap.value) return
+  
+  // 如果已存在地图实例，先销�?
+  if (mapInstance) {
+    mapInstance.remove()
+    mapInstance = null
+  }
+  
+  // 清除旧图层引�?
+  geojsonLayer = null
+  imageOverlay = null
+  
+  // 创建地图
+  mapInstance = L.map(leafletMap.value, {
+    center: [30, 120],  // 默认中国区域
+    zoom: 4,
+    zoomControl: true
+  })
+  
+  // 添加底图
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
+  }).addTo(mapInstance)
+  
+  // 优先使用 WGS84 边界定位
+  let leafletBounds = null
+  
+  if (geoInfo.value?.bounds_wgs84) {
+    // 使用已转换的 WGS84 边界
+    const b = geoInfo.value.bounds_wgs84
+    leafletBounds = L.latLngBounds(
+      [b.min_lat, b.min_lon],
+      [b.max_lat, b.max_lon]
+    )
+    console.log('使用 WGS84 边界:', b)
+  } else if (geoInfo.value?.bounds) {
+    // 如果原始坐标看起来像经纬度（范围�?-180~180, -90~90�?
+    const bounds = geoInfo.value.bounds
+    if (bounds.min_x >= -180 && bounds.max_x <= 180 && 
+        bounds.min_y >= -90 && bounds.max_y <= 90) {
+      leafletBounds = L.latLngBounds(
+        [bounds.min_y, bounds.min_x],
+        [bounds.max_y, bounds.max_x]
+      )
+      console.log('使用原始边界（疑似经纬度�?', bounds)
+    }
+  }
+  
+  if (leafletBounds) {
+    mapInstance.fitBounds(leafletBounds, { padding: [20, 20] })
+    
+    // 添加图像叠加
+    if (imageUrl.value) {
+      imageOverlay = L.imageOverlay(imageUrl.value, leafletBounds, {
+        opacity: 0.7
+      }).addTo(mapInstance)
+    }
+  }
+  
+  // 如果�?GeoJSON 结果，显�?
+  if (geojsonResult.value) {
+    updateMapGeoJson()
+  }
+}
+
+// 更新地图上的 GeoJSON
+const updateMapGeoJson = () => {
+  if (!mapInstance) return
+  
+  // 移除旧图�?
+  if (geojsonLayer) {
+    mapInstance.removeLayer(geojsonLayer)
+    geojsonLayer = null
+  }
+  
+  if (!geojsonResult.value?.features?.length) return
+  
+  // 过滤后的 GeoJSON
+  const filteredFeatures = geojsonResult.value.features.filter(feature => {
+    const props = feature.properties || {}
+    const confidence = (props.confidence || 0) * 100
+    const category = props.label || props.category || 'unknown'
+    
+    // 置信度过�?
+    if (confidence < confidenceRange.value[0] || confidence > confidenceRange.value[1]) {
+      return false
+    }
+    
+    // 类别可见性过�?
+    if (categoryVisibility.value[category] === false) {
+      return false
+    }
+    
+    return true
+  })
+  
+  if (filteredFeatures.length === 0) return
+  
+  // 创建 GeoJSON 图层
+  geojsonLayer = L.geoJSON({
+    type: 'FeatureCollection',
+    features: filteredFeatures
+  }, {
+    style: (feature) => {
+      const props = feature.properties || {}
+      const category = props.label || props.category || 'unknown'
+      const color = getCategoryColor(category)
+      
+      return {
+        color: color,
+        weight: 2,
+        opacity: 0.8,
+        fillColor: color,
+        fillOpacity: 0.4
+      }
+    },
+    onEachFeature: (feature, layer) => {
+      const props = feature.properties || {}
+      const category = props.label || props.category || 'unknown'
+      const confidence = ((props.confidence || 0) * 100).toFixed(1)
+      
+      layer.bindPopup(`
+        <div style="min-width: 120px;">
+          <strong>${category}</strong><br/>
+          置信�? ${confidence}%<br/>
+          面积: ${props.area_pixels || props.area_sqm || 'N/A'}
+        </div>
+      `)
+      
+      layer.bindTooltip(category, {
+        permanent: false,
+        direction: 'center'
+      })
+    }
+  }).addTo(mapInstance)
+  
+  // 自动缩放�?GeoJSON 边界
+  try {
+    const gjBounds = geojsonLayer.getBounds()
+    if (gjBounds.isValid()) {
+      mapInstance.fitBounds(gjBounds, { padding: [30, 30] })
+    }
+  } catch (e) {
+    console.log('无法获取 GeoJSON 边界:', e)
+  }
+}
+
+// 监听视图模式变化
+watch(viewMode, async (newMode) => {
+  if (newMode === 'map' && isGeoTiff.value) {
+    await nextTick()
+    initMap()
+  }
+})
+
+// 监听过滤条件变化，更新地�?
+watch([confidenceRange, categoryVisibility], () => {
+  if (viewMode.value === 'map' && mapInstance) {
+    updateMapGeoJson()
+  }
+}, { deep: true })
+
+// 防抖定时�?
+let simplifyDebounceTimer = null
+
+// 监听简化参数变化，实时重新生成 GeoJSON（带防抖�?
+watch([simplifyMode, simplifyTolerance], async (newValues, oldValues) => {
+  console.log('简化参数变�?', { 
+    simplifyMode: simplifyMode.value, 
+    simplifyTolerance: simplifyTolerance.value,
+    newValues,
+    oldValues
+  })
+  
+  // 检查条�?
+  if (!isGeoTiff.value || !segmentResult.value) {
+    console.log('简化参数变化，但条件不满足:', { 
+      isGeoTiff: isGeoTiff.value, 
+      hasSegmentResult: !!segmentResult.value 
+    })
+    return
+  }
+  
+  // 防抖处理 - 停止拖动300ms后才执行
+  if (simplifyDebounceTimer) {
+    clearTimeout(simplifyDebounceTimer)
+  }
+  
+  simplifyDebounceTimer = setTimeout(async () => {
+    console.log('防抖结束，开始调�?regenerateGeoJSON')
+    await regenerateGeoJSON()
+  }, 300)
+})
+
+// 重新生成 GeoJSON（简化参数变化时调用�?
+const regenerateGeoJSON = async () => {
+  try {
+    // 计算简化容�?
+    let tolerance = null
+    if (simplifyMode.value === 'none') {
+      tolerance = 0
+    } else if (simplifyMode.value === 'custom') {
+      tolerance = simplifyTolerance.value
+    }
+    // auto 模式 tolerance �?null，由后端自动计算
+    
+    console.log('正在重新生成 GeoJSON, tolerance:', tolerance)
+    
+    const response = await fetch('/api/geotiff/regenerate-geojson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        simplify_tolerance: tolerance
+      })
+    })
+    
+    const data = await response.json()
+    
+    if (response.ok && data.success) {
+      if (data.geojson) {
+        geojsonResult.value = data.geojson
+        const featureCount = data.geojson.features?.length || 0
+        ElMessage.success(`边界已更�?(${featureCount} 个要�?`)
+        
+        // 如果在地图模式，更新显示
+        if (viewMode.value === 'map') {
+          updateMapGeoJson()
+        }
+      }
+    } else {
+      console.warn('重新生成 GeoJSON 失败:', data.message)
+      ElMessage.warning(data.message || '更新边界失败')
+    }
+  } catch (error) {
+    console.error('重新生成 GeoJSON 失败:', error)
+    ElMessage.error('网络请求失败')
+  }
+}
+
+// 图像上传处理
+const handleImageSelect = async (file) => {
+  if (!file.raw) return
+  
+  const filename = file.raw.name.toLowerCase()
+  const isTiff = filename.endsWith('.tif') || filename.endsWith('.tiff')
+  
+  imageFile.value = file.raw
+  isGeoTiff.value = isTiff
+  
+  // 清空之前的结�?
+  clearAll()
+  geoInfo.value = null
+  mapBounds.value = null
+  geojsonResult.value = null
+  
+  if (isTiff) {
+    // GeoTIFF 处理 - 检查文件大�?
+    const fileSizeMB = file.raw.size / (1024 * 1024)
+    
+    if (fileSizeMB > 50) {
+      // 大文件，询问处理方式
+      await showProcessingModeDialog(file.raw, fileSizeMB)
+    } else {
+      // 小文件，直接自动处理
+      await uploadGeoTiff(file.raw, 'auto')
+    }
+  } else {
+    // 普通图�?
+    imageUrl.value = URL.createObjectURL(file.raw)
+    await initializeSAM3()
+  }
+}
+
+// 显示处理方式选择对话�?
+const showProcessingModeDialog = async (file, fileSizeMB) => {
+  try {
+    await ElMessageBox.confirm(
+      `<div style="line-height: 1.8">
+        <p><strong>检测到大型 GeoTIFF 文件</strong></p>
+        <p>文件大小: <span style="color: #f59e0b; font-weight: bold">${fileSizeMB.toFixed(1)} MB</span></p>
+        <p style="margin-top: 10px">请选择处理方式:</p>
+        <ul style="margin: 10px 0; padding-left: 20px">
+          <li><strong>降采样模�?/strong>: 快速加载，适合预览（精度较低）</li>
+          <li><strong>分块处理模式</strong>: 分块分割后合并，高精度（较慢�?/li>
+        </ul>
+      </div>`,
+      '大型文件处理',
+      {
+        confirmButtonText: '降采样（快速）',
+        cancelButtonText: '分块处理（精确）',
+        distinguishCancelAndClose: true,
+        dangerouslyUseHTMLString: true,
+        type: 'warning',
+        customClass: 'large-file-dialog'
+      }
+    )
+    // 用户点击"降采样（快速）"
+    await uploadGeoTiff(file, 'downsample')
+  } catch (action) {
+    if (action === 'cancel') {
+      // 用户点击"分块处理（精确）"
+      await uploadGeoTiff(file, 'tiling')
+    } else {
+      // 用户关闭对话框
+      ElMessage.info('已取消上传')
+    }
+  }
+}
+
+// 上传 GeoTIFF
+const uploadGeoTiff = async (file, processingMode = 'auto') => {
+  isLoading.value = true
+  
+  const modeText = {
+    'auto': '自动处理',
+    'downsample': '降采样处理',
+    'tiling': '分块处理'
+  }
+  loadingText.value = `${modeText[processingMode] || '处理'} GeoTIFF...`
+  
+  try {
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('processing_mode', processingMode)
+    
+    const response = await fetch('/api/sam_demo/upload_geotiff', {
+      method: 'POST',
+      body: formData
+    })
+    
+    const result = await response.json()
+    
+    if (!result.success) {
+      throw new Error(result.message)
+    }
+    
+    // 设置预览图
+    imageUrl.value = `data:image/jpeg;base64,${result.preview}`
+    
+    // 保存地理信息
+    geoInfo.value = result.geo_info
+    mapBounds.value = result.map_bounds
+    
+    // 保存处理模式信息
+    currentProcessingMode.value = processingMode
+    
+    // 使用实际处理的图像尺寸（SAM检测框基于这个尺寸）
+    // 如果是降采样/tiling模式，使用 display_size；否则使用 original_size
+    const actualSize = result.display_size || result.original_size
+    imageSize.value = {
+      width: actualSize.width,
+      height: actualSize.height
+    }
+    
+    const scaleInfo = result.geo_info?.scale_factor 
+      ? ` (缩放 ${(result.geo_info.scale_factor * 100).toFixed(0)}%)`
+      : ''
+    ElMessage.success(`GeoTIFF 加载成功${scaleInfo}，SAM 3 已就绪`)
+    
+    if (result.geo_info?.crs) {
+      ElMessage.info(`坐标�? ${result.geo_info.crs}`)
+    }
+    
+  } catch (error) {
+    console.error('GeoTIFF 上传失败:', error)
+    ElMessage.error(`GeoTIFF 处理失败: ${error.message}`)
+  } finally {
+    isLoading.value = false
+    loadingText.value = ''
+  }
+}
+
+const loadSampleImage = async (sample) => {
+  // 加载示例图像
+  const response = await fetch(sample.url)
+  const blob = await response.blob()
+  imageFile.value = new File([blob], sample.name, { type: 'image/jpeg' })
+  imageUrl.value = sample.url
+  isGeoTiff.value = false
+  geoInfo.value = null
+  
+  clearAll()
+  await initializeSAM3()
+}
+
+const initializeSAM3 = async () => {
+  isLoading.value = true
+  loadingText.value = '初始�?SAM 3...'
+  
+  try {
+    // 切换�?SAM 3 模型
+    const switchResponse = await fetch('/api/sam_demo/switch_model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_version: 'sam3' })
+    })
+    
+    const switchResult = await switchResponse.json()
+    if (!switchResult.success) {
+      throw new Error(switchResult.message)
+    }
+    
+    // 上传图像
+    loadingText.value = '上传图像...'
+    const formData = new FormData()
+    formData.append('image', imageFile.value)
+    
+    const response = await fetch('/api/sam_demo/set_image', {
+      method: 'POST',
+      body: formData
+    })
+    
+    const result = await response.json()
+    if (!result.success) {
+      throw new Error(result.message)
+    }
+    
+    imageSize.value = {
+      width: result.width,
+      height: result.height
+    }
+    
+    ElMessage.success('SAM 3 已就绪')
+  } catch (error) {
+    console.error('初始化失败', error)
+    ElMessage.error(`初始化失败: ${error.message}`)
+  } finally {
+    isLoading.value = false
+    loadingText.value = ''
+  }
+}
+
+// 图像加载完成 - 使用图像的实际显示尺寸
+const handleImageLoad = () => {
+  if (!imageEl.value || !canvasContainer.value) return
+  
+  const img = imageEl.value
+  
+  // 使用图像元素的实际渲染尺寸（受CSS max-width等限制后的尺寸）
+  const dispWidth = img.clientWidth
+  const dispHeight = img.clientHeight
+  
+  // 对于 GeoTIFF，使用已知的原始尺寸计算 scale
+  // 对于普通图片，使用 img.naturalWidth
+  const naturalW = isGeoTiff.value && imageSize.value.width > 0 
+    ? imageSize.value.width 
+    : img.naturalWidth
+  const naturalH = isGeoTiff.value && imageSize.value.height > 0 
+    ? imageSize.value.height 
+    : img.naturalHeight
+  
+  displaySize.value = { width: dispWidth, height: dispHeight }
+  scale.value = naturalW / dispWidth
+  
+  console.log(`[handleImageLoad] 原始尺寸: ${naturalW}x${naturalH}, 显示尺寸: ${dispWidth}x${dispHeight}, scale: ${scale.value}`)
+  
+  if (interactionCanvas.value) {
+    interactionCanvas.value.width = dispWidth
+    interactionCanvas.value.height = dispHeight
+    interactionCanvas.value.style.width = `${dispWidth}px`
+    interactionCanvas.value.style.height = `${dispHeight}px`
+  }
+  
+  drawInteractionLayer()
+}
+
+// 获取检测框样式（保留用于兼容）
+const getBoxStyle = (box) => {
+  if (!displaySize.value.width || !box.coords) return {}
+  
+  const [x1, y1, x2, y2] = box.coords
+  const s = scale.value
+  
+  return {
+    left: `${x1 / s}px`,
+    top: `${y1 / s}px`,
+    width: `${(x2 - x1) / s}px`,
+    height: `${(y2 - y1) / s}px`
+  }
+}
+
+// 获取标签文本宽度（用于SVG标签背景�?
+const getBoxLabelWidth = (box) => {
+  const label = `${box.label} ${(box.score * 100).toFixed(0)}%`
+  // 估算宽度：中文字符约12px，英�?数字�?px
+  let width = 12 // padding
+  for (const char of label) {
+    width += /[\u4e00-\u9fa5]/.test(char) ? 12 : 7
+  }
+  return Math.max(width, 50)
+}
+
+// 选择检测框
+const selectBox = (idx) => {
+  selectedMaskIndex.value = idx
+  ElMessage.info(`已选择目标 #${idx + 1}`)
+}
+
+// 掩膜交互
+const onMaskHover = (isHovering, maskIndex = -1) => {
+  // 可以添加悬停效果的状�?
+  if (isHovering && maskIndex >= 0) {
+    hoveredBoxIndex.value = maskIndex
+  } else {
+    hoveredBoxIndex.value = -1
+  }
+}
+
+const onMaskClick = (maskIndex = -1) => {
+  // 点击掩膜时选中对应的目�?
+  if (maskIndex >= 0) {
+    selectedMaskIndex.value = maskIndex
+    ElMessage.info(`已选择目标 #${maskIndex + 1}`)
+  }
+}
+
+// 鼠标事件处理 - 修复缩放平移后的坐标计算
+const getCanvasCoords = (e) => {
+  if (!imageEl.value || !canvasContainer.value) return null
+  
+  // 获取图像元素的实际边界（已经包含了CSS transform的效果）
+  const imgRect = imageEl.value.getBoundingClientRect()
+  
+  // 计算鼠标相对于图像左上角的位置（屏幕坐标�?
+  const mouseRelX = e.clientX - imgRect.left
+  const mouseRelY = e.clientY - imgRect.top
+  
+  // 由于图像被缩放了，需要除以缩放比例得到未缩放时的坐标
+  const x = mouseRelX / zoomLevel.value
+  const y = mouseRelY / zoomLevel.value
+  
+  // 转换为原图坐�?
+  const imgX = Math.round(x * scale.value)
+  const imgY = Math.round(y * scale.value)
+  
+  // 边界检�?
+  if (imgX < 0 || imgY < 0 || imgX > imageSize.value.width || imgY > imageSize.value.height) {
+    return null
+  }
+  
+  return { x: imgX, y: imgY, displayX: x, displayY: y }
+}
+
+const handleMouseDown = (e) => {
+  if (!imageUrl.value) return
+  
+  // 中键或按住空格时启动平移
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    isPanning.value = true
+    panStart.value = { x: e.clientX - panOffset.value.x, y: e.clientY - panOffset.value.y }
+    e.preventDefault()
+    return
+  }
+  
+  // 交互式分割关闭时，左键拖拽平�?
+  if (!interactiveEnabled.value && e.button === 0) {
+    isPanning.value = true
+    panStart.value = { x: e.clientX - panOffset.value.x, y: e.clientY - panOffset.value.y }
+    e.preventDefault()
+    return
+  }
+  
+  // 缩放状态下左键也可以平�?
+  if (zoomLevel.value > 1 && e.button === 0 && interactionMode.value !== 'box') {
+    // 检查是否点击在图像区域外，或者按住Shift
+    if (e.shiftKey) {
+      isPanning.value = true
+      panStart.value = { x: e.clientX - panOffset.value.x, y: e.clientY - panOffset.value.y }
+      e.preventDefault()
+      return
+    }
+  }
+  
+  // 交互式分割关闭时不处�?
+  if (!interactiveEnabled.value) return
+  
+  const coords = getCanvasCoords(e)
+  if (!coords) return
+  
+  if (interactionMode.value === 'box' && e.button === 0) {
+    isDrawingBox.value = true
+    boxStart.value = coords
+    boxEnd.value = coords
+    promptBox.value = null
+  }
+}
+
+const handleMouseMove = (e) => {
+  // 平移处理
+  if (isPanning.value) {
+    panOffset.value = {
+      x: e.clientX - panStart.value.x,
+      y: e.clientY - panStart.value.y
+    }
+    return
+  }
+  
+  if (!isDrawingBox.value) return
+  
+  const coords = getCanvasCoords(e)
+  if (!coords) return
+  
+  boxEnd.value = coords
+  drawInteractionLayer()
+}
+
+const handleMouseUp = (e) => {
+  // 结束平移
+  if (isPanning.value) {
+    isPanning.value = false
+    return
+  }
+  
+  if (!imageUrl.value) return
+  
+  // 交互式分割关闭时不处�?
+  if (!interactiveEnabled.value) return
+  
+  const coords = getCanvasCoords(e)
+  if (!coords) return
+  
+  if (interactionMode.value === 'box' && isDrawingBox.value) {
+    isDrawingBox.value = false
+    
+    const x1 = Math.min(boxStart.value.x, coords.x)
+    const y1 = Math.min(boxStart.value.y, coords.y)
+    const x2 = Math.max(boxStart.value.x, coords.x)
+    const y2 = Math.max(boxStart.value.y, coords.y)
+    
+    if (x2 - x1 > 10 && y2 - y1 > 10) {
+      promptBox.value = { x1, y1, x2, y2 }
+    }
+    
+    drawInteractionLayer()
+  } else if (interactionMode.value === 'point' && e.button === 0) {
+    promptPoints.value.push({
+      x: coords.x,
+      y: coords.y,
+      label: 1
+    })
+    drawInteractionLayer()
+  }
+}
+
+const handleRightClick = (e) => {
+  if (!imageUrl.value || !interactiveEnabled.value || interactionMode.value !== 'point') return
+  
+  const coords = getCanvasCoords(e)
+  if (!coords) return
+  
+  promptPoints.value.push({
+    x: coords.x,
+    y: coords.y,
+    label: 0
+  })
+  drawInteractionLayer()
+}
+
+// 绘制交互�?
+const drawInteractionLayer = () => {
+  const canvas = interactionCanvas.value
+  if (!canvas) return
+  
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  
+  // 绘制�?
+  promptPoints.value.forEach(point => {
+    const x = point.x / scale.value
+    const y = point.y / scale.value
+    
+    ctx.beginPath()
+    ctx.arc(x, y, 10, 0, Math.PI * 2)
+    ctx.fillStyle = point.label === 1 ? 'rgba(34, 197, 94, 0.9)' : 'rgba(239, 68, 68, 0.9)'
+    ctx.fill()
+    ctx.strokeStyle = 'white'
+    ctx.lineWidth = 2
+    ctx.stroke()
+    
+    ctx.fillStyle = 'white'
+    ctx.font = 'bold 14px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(point.label === 1 ? '+' : '-', x, y)
+  })
+  
+  // 绘制已确认的框
+  if (promptBox.value) {
+    const { x1, y1, x2, y2 } = promptBox.value
+    const dx1 = x1 / scale.value
+    const dy1 = y1 / scale.value
+    const dx2 = x2 / scale.value
+    const dy2 = y2 / scale.value
+    
+    ctx.strokeStyle = '#8b5cf6'
+    ctx.lineWidth = 3
+    ctx.setLineDash([8, 4])
+    ctx.strokeRect(dx1, dy1, dx2 - dx1, dy2 - dy1)
+    ctx.setLineDash([])
+    
+    // 角标
+    const cornerSize = 8
+    ctx.fillStyle = '#8b5cf6'
+    ctx.fillRect(dx1 - 2, dy1 - 2, cornerSize, cornerSize)
+    ctx.fillRect(dx2 - cornerSize + 2, dy1 - 2, cornerSize, cornerSize)
+    ctx.fillRect(dx1 - 2, dy2 - cornerSize + 2, cornerSize, cornerSize)
+    ctx.fillRect(dx2 - cornerSize + 2, dy2 - cornerSize + 2, cornerSize, cornerSize)
+  }
+  
+  // 绘制正在绘制的框
+  if (isDrawingBox.value) {
+    const dx1 = boxStart.value.displayX
+    const dy1 = boxStart.value.displayY
+    const dx2 = boxEnd.value.displayX
+    const dy2 = boxEnd.value.displayY
+    
+    ctx.strokeStyle = '#8b5cf6'
+    ctx.lineWidth = 2
+    ctx.setLineDash([5, 5])
+    ctx.strokeRect(dx1, dy1, dx2 - dx1, dy2 - dy1)
+    ctx.setLineDash([])
+  }
+}
+
+// 移除�?
+const removePoint = (index) => {
+  promptPoints.value.splice(index, 1)
+  drawInteractionLayer()
+}
+
+// 清空
+const clearPrompts = () => {
+  promptPoints.value = []
+  promptBox.value = null
+  drawInteractionLayer()
+}
+
+const clearAll = () => {
+  clearPrompts()
+  segmentResult.value = null
+  selectedMaskIndex.value = 0
+  textPrompt.value = ''
+  geojsonResult.value = null
+}
+
+// GeoJSON 导出方法
+const downloadGeoJSON = () => {
+  if (!geojsonResult.value) return
+  
+  const dataStr = JSON.stringify(geojsonResult.value, null, 2)
+  const blob = new Blob([dataStr], { type: 'application/geo+json' })
+  const url = URL.createObjectURL(blob)
+  
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `segment_result_${Date.now()}.geojson`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+  
+  ElMessage.success('GeoJSON 已下载')
+}
+
+const copyGeoJSON = async () => {
+  if (!geojsonResult.value) return
+  
+  try {
+    const dataStr = JSON.stringify(geojsonResult.value, null, 2)
+    await navigator.clipboard.writeText(dataStr)
+    ElMessage.success('GeoJSON 已复制到剪贴板')
+  } catch (error) {
+    ElMessage.error('复制失败')
+  }
+}
+
+// ==================== 标准化处理功能 ====================
+
+// 打开处理面板
+const openProcessingPanel = () => {
+  lastProcessingResult.value = null
+  processingProgress.value = 0
+  processingMessage.value = ''
+  processingPanelVisible.value = true
+}
+
+// 重置处理配置
+const resetProcessingConfig = () => {
+  processingConfig.value = JSON.parse(JSON.stringify(defaultProcessingConfig))
+  processingPreset.value = 'default'
+  ElMessage.info('配置已重置为默认值')
+}
+
+// 监听预设变化，自动应用预设配置
+watch(processingPreset, async (newPreset) => {
+  try {
+    // 从后端获取预设配�?
+    const response = await fetch('/api/geotiff/processing-presets')
+    const data = await response.json()
+    
+    if (data.presets && data.presets[newPreset]) {
+      const presetConfig = data.presets[newPreset]
+      // 只更新存在的字段，保留自定义字段
+      Object.keys(presetConfig).forEach(key => {
+        if (processingConfig.value.hasOwnProperty(key)) {
+          processingConfig.value[key] = presetConfig[key]
+        }
+      })
+      ElMessage.success(`已应�?"${presetDescriptions[newPreset]?.slice(0, 10) || newPreset}" 预设`)
+    }
+  } catch (error) {
+    console.warn('获取预设配置失败:', error)
+  }
+})
+
+// 执行标准化处�?
+const runProcessing = async () => {
+  if (!segmentResult.value || !isGeoTiff.value) {
+    ElMessage.warning('请先进行 GeoTIFF 分割')
+    return
+  }
+  
+  isProcessing.value = true
+  processingProgress.value = 10
+  processingMessage.value = '正在提交处理请求...'
+  lastProcessingResult.value = null
+  
+  try {
+    processingProgress.value = 30
+    processingMessage.value = '正在处理掩膜...'
+    
+    const response = await fetch('/api/geotiff/regenerate-geojson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        use_pipeline: true,
+        processing_preset: processingPreset.value,
+        processing_config: processingConfig.value
+      })
+    })
+    
+    processingProgress.value = 80
+    processingMessage.value = '正在生成结果...'
+    
+    const data = await response.json()
+    
+    processingProgress.value = 100
+    
+    if (data.success) {
+      // 更新 GeoJSON 结果
+      geojsonResult.value = data.geojson
+      
+      // 保存处理结果
+      lastProcessingResult.value = {
+        success: true,
+        message: `处理完成！生成 ${data.geojson?.features?.length || 0} 个要素`,
+        quality_report: data.quality_report,
+        processing_log: data.processing_log
+      }
+      
+      processingMessage.value = '处理完成！'
+      ElMessage.success(`标准化处理完成，${data.geojson?.features?.length || 0} 个要素`)
+      
+      // 如果在地图模式，更新显示
+      if (viewMode.value === 'map' && mapInstance) {
+        updateMapGeoJson()
+      }
+    } else {
+      lastProcessingResult.value = {
+        success: false,
+        message: data.message || '处理失败'
+      }
+      processingMessage.value = '处理失败'
+      ElMessage.error(data.message || '处理失败')
+    }
+  } catch (error) {
+    console.error('标准化处理失败', error)
+    lastProcessingResult.value = {
+      success: false,
+      message: `网络错误: ${error.message}`
+    }
+    processingMessage.value = '处理失败'
+    ElMessage.error(`处理失败: ${error.message}`)
+  } finally {
+    isProcessing.value = false
+  }
+}
+
+// 文本分割 - 支持多类别
+const runTextSegmentation = async () => {
+  // 合并选中的类别和自定义输入
+  let allCategories = [...selectedCategories.value]
+  if (textPrompt.value.trim()) {
+    // 解析自定义输入（支持逗号分隔）
+    const customItems = textPrompt.value.split(/[,，、；]/).map(s => s.trim()).filter(Boolean)
+    allCategories = [...allCategories, ...customItems]
+  }
+  
+  if (allCategories.length === 0 || !imageUrl.value) return
+  
+  // 合并为逗号分隔的字符串
+  const promptText = allCategories.join(', ')
+  
+  isSegmenting.value = true
+  currentMode.value = 'text'
+  segmentResult.value = null
+  geojsonResult.value = null
+  
+  try {
+    // 根据是否�?GeoTIFF 和处理模式选择不同�?API
+    let apiEndpoint = '/api/sam_demo/segment_text'
+    let requestBody = {
+      text: promptText,
+      box_threshold: 0.25,
+      text_threshold: 0.25
+    }
+    
+    let useTilingMode = false
+    
+    if (isGeoTiff.value) {
+      // tiling 模式使用分块处理 API（高精度�?
+      if (currentProcessingMode.value === 'tiling') {
+        useTilingMode = true
+        apiEndpoint = '/api/sam_demo/segment_geotiff_tiling'
+        requestBody = {
+          text: promptText,
+          box_threshold: 0.25,
+          text_threshold: 0.25,
+          tile_size: geoInfo.value?.resolution?.recommended_tile_size || 1024,
+          tile_overlap: geoInfo.value?.resolution?.recommended_tile_overlap || 128
+        }
+        ElMessage.info('正在进行高精度分块处理，请稍�?..')
+        
+        // 启动进度监控
+        startProgressMonitor()
+      } else {
+        // downsample �?auto 模式使用普�?GeoTIFF API
+        apiEndpoint = '/api/sam_demo/segment_geotiff'
+        requestBody.output_geojson = true
+      }
+    }
+    
+    // 提交请求
+    const response = await fetch(apiEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody)
+    })
+    
+    let result = await response.json()
+    
+    // 如果�?tiling 模式，需要轮询任务状�?
+    if (useTilingMode && result.task_id) {
+      const taskId = result.task_id
+      console.log('任务已提�?', taskId)
+      
+      // 轮询任务状�?
+      result = await pollTaskStatus(taskId)
+    }
+    
+    // 停止进度监控（成功完成）
+    stopProgressMonitor(result.success, result)
+    
+    if (!result.success) {
+      throw new Error(result.message)
+    }
+    
+    segmentResult.value = result
+    selectedMaskIndex.value = 0
+    
+    // 保存 GeoJSON 结果
+    if (result.geojson) {
+      geojsonResult.value = result.geojson
+      // 更新地图上的 GeoJSON
+      if (viewMode.value === 'map' && mapInstance) {
+        updateMapGeoJson()
+      }
+    }
+    
+    // 添加到历�?
+    addToHistory(promptText)
+    
+    // 显示结果信息（支持多类别�?
+    const categories = result.categories || allCategories
+    const categoryInfo = categories.length > 1 
+      ? `[${categories.join(', ')}]` 
+      : `"${categories[0]}"`
+    
+    let successMsg = `检测到 ${result.count} 个目�?${categoryInfo}`
+    if (result.has_geo_coords && result.geojson_file) {
+      successMsg += ' (已生�?GeoJSON)'
+    }
+    // 显示处理模式信息
+    if (result.processing_mode === 'tiling') {
+      successMsg += ` [高精度模式，处理${result.tiles_processed || 0}个分块]`
+    }
+    
+    ElMessage.success({
+      message: successMsg,
+      duration: 3000
+    })
+  } catch (error) {
+    console.error('文本分割失败:', error)
+    ElMessage.error(`分割失败: ${error.message}`)
+    stopProgressMonitor(false)  // 失败时停�?
+  } finally {
+    isSegmenting.value = false
+    currentMode.value = ''
+  }
+}
+
+// 交互式分�?
+const runInteractiveSegmentation = async () => {
+  if (promptPoints.value.length === 0 && !promptBox.value) return
+  
+  isSegmenting.value = true
+  currentMode.value = 'interactive'
+  segmentResult.value = null
+  
+  try {
+    const payload = {
+      multimask: true
+    }
+    
+    if (promptPoints.value.length > 0) {
+      payload.points = promptPoints.value.map(p => [p.x, p.y])
+      payload.labels = promptPoints.value.map(p => p.label)
+    }
+    
+    if (promptBox.value) {
+      payload.box = [
+        promptBox.value.x1,
+        promptBox.value.y1,
+        promptBox.value.x2,
+        promptBox.value.y2
+      ]
+    }
+    
+    const response = await fetch('/api/sam_demo/segment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    
+    const result = await response.json()
+    
+    if (!result.success) {
+      throw new Error(result.message)
+    }
+    
+    segmentResult.value = result
+    selectedMaskIndex.value = 0
+    
+    ElMessage.success({
+      message: `分割完成，置信度: ${(result.best_score * 100).toFixed(1)}%`,
+      duration: 3000
+    })
+  } catch (error) {
+    console.error('交互式分割失�?', error)
+    ElMessage.error(`分割失败: ${error.message}`)
+  } finally {
+    isSegmenting.value = false
+    currentMode.value = ''
+  }
+}
+
+// 添加到历�?
+const addToHistory = (prompt) => {
+  // 创建缩略�?
+  if (imageUrl.value) {
+    segmentHistory.value.unshift({
+      prompt,
+      thumbnail: imageUrl.value,
+      time: new Date().toLocaleTimeString(),
+      result: segmentResult.value
+    })
+    
+    // 限制历史数量
+    if (segmentHistory.value.length > 5) {
+      segmentHistory.value.pop()
+    }
+  }
+}
+
+// 恢复历史
+const restoreHistory = (item) => {
+  textPrompt.value = item.prompt
+  if (item.result) {
+    segmentResult.value = item.result
+    selectedMaskIndex.value = 0
+  }
+}
+
+// 导出掩膜
+const exportMask = () => {
+  if (!currentMaskUrl.value) return
+  
+  const link = document.createElement('a')
+  link.href = currentMaskUrl.value
+  link.download = `sam3_mask_${Date.now()}.png`
+  link.click()
+  
+  ElMessage.success('掩膜已导出')
+}
+
+// 窗口大小变化
+const handleResize = () => {
+  if (imageEl.value) {
+    handleImageLoad()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  if (imageUrl.value && imageUrl.value.startsWith('blob:')) {
+    URL.revokeObjectURL(imageUrl.value)
+  }
+  // 清理地图实例
+  if (mapInstance) {
+    mapInstance.remove()
+    mapInstance = null
+  }
+})
+</script>
+
+<style scoped>
+.sam3-demo {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: linear-gradient(135deg, #0f0f23 0%, #1a1a2e 100%);
+  color: #e2e8f0;
+}
+
+/* 头部 */
+.demo-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 24px;
+  background: rgba(30, 41, 59, 0.8);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.back-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #94a3b8;
+  text-decoration: none;
+  font-size: 14px;
+  transition: color 0.2s;
+}
+
+.back-btn:hover {
+  color: #8b5cf6;
+}
+
+.demo-header h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sam3-badge {
+  background: linear-gradient(135deg, #8b5cf6, #a855f7);
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* 主体内容 */
+.demo-content {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* 工具面板 */
+.tool-panel {
+  width: 320px;
+  background: rgba(30, 41, 59, 0.6);
+  backdrop-filter: blur(10px);
+  border-right: 1px solid rgba(139, 92, 246, 0.2);
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.tool-section {
+  margin-bottom: 8px;
+}
+
+.tool-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 12px 0;
+  color: #f1f5f9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.feature-section {
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.feature-desc {
+  font-size: 12px;
+  color: #a5b4fc;
+  margin-bottom: 12px;
+}
+
+/* 上传区域 */
+.image-uploader {
+  width: 100%;
+}
+
+.image-uploader :deep(.el-upload-dragger) {
+  background: rgba(15, 23, 42, 0.6);
+  border: 2px dashed rgba(139, 92, 246, 0.4);
+  border-radius: 12px;
+  padding: 24px;
+  transition: all 0.3s;
+}
+
+.image-uploader :deep(.el-upload-dragger:hover) {
+  border-color: #8b5cf6;
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.upload-icon {
+  font-size: 40px;
+  color: #8b5cf6;
+  margin-bottom: 8px;
+}
+
+.upload-text {
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.upload-text em {
+  color: #a855f7;
+  font-style: normal;
+}
+
+/* 示例图像 */
+.sample-images {
+  margin-top: 12px;
+}
+
+.sample-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.sample-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sample-item {
+  cursor: pointer;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  transition: all 0.2s;
+}
+
+.sample-item:hover {
+  border-color: #8b5cf6;
+}
+
+.sample-item img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.sample-item span {
+  display: block;
+  text-align: center;
+  font-size: 11px;
+  padding: 4px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+/* 文本输入 */
+.text-input {
+  margin-bottom: 12px;
+}
+
+.text-input :deep(.el-input__wrapper) {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.text-input :deep(.el-input__wrapper:focus-within) {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.2);
+}
+
+/* 分类选择�?*/
+.category-select {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.category-select :deep(.el-select__wrapper) {
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+
+.category-select :deep(.el-select__wrapper:hover) {
+  border-color: rgba(139, 92, 246, 0.6);
+}
+
+.category-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+/* 快捷预设 */
+.quick-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.preset-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.quick-tag {
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.quick-tag:hover {
+  transform: translateY(-2px);
+}
+
+.full-width {
+  width: 100%;
+}
+
+/* 预设标签 - 保留向后兼容 */
+.preset-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-tag {
+  cursor: pointer;
+  transition: all 0.2s;
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(139, 92, 246, 0.4);
+}
+
+.preset-tag:hover {
+  background: #8b5cf6;
+  color: white;
+  transform: translateY(-2px);
+}
+
+.preset-tag.geo {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.preset-tag.geo:hover {
+  background: #22c55e;
+}
+
+/* 交互式分割区块头�?*/
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.section-header h3 {
+  margin: 0;
+}
+
+/* 模式选择�?*/
+.mode-selector {
+  width: 100%;
+  display: flex;
+  margin-bottom: 12px;
+}
+
+.mode-selector :deep(.el-radio-button) {
+  flex: 1;
+}
+
+.mode-selector :deep(.el-radio-button__inner) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+
+.mode-selector :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  background: linear-gradient(135deg, #8b5cf6, #a855f7);
+  border-color: #8b5cf6;
+}
+
+.mode-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #64748b;
+  background: rgba(15, 23, 42, 0.4);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+/* 提示容器 */
+.prompts-container {
+  margin-top: 12px;
+  background: rgba(15, 23, 42, 0.4);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.prompts-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.prompts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.prompt-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  background: rgba(100, 116, 139, 0.3);
+}
+
+.prompt-chip.positive {
+  background: rgba(34, 197, 94, 0.3);
+  color: #86efac;
+}
+
+.prompt_chip.negative {
+  background: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.prompt-chip.box {
+  background: rgba(139, 92, 246, 0.3);
+  color: #c4b5fd;
+}
+
+.chip-icon {
+  font-weight: bold;
+}
+
+.chip-close {
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+
+.chip-close:hover {
+  opacity: 1;
+}
+
+.segment-btn {
+  width: 100%;
+  background: linear-gradient(135deg, #8b5cf6, #a855f7);
+  border: none;
+}
+
+.segment-btn:hover {
+  background: linear-gradient(135deg, #7c3aed, #9333ea);
+}
+
+/* 分割结果 */
+.result-stats {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.stat-item {
+  flex: 1;
+  text-align: center;
+  padding: 12px;
+  background: rgba(139, 92, 246, 0.1);
+  border-radius: 10px;
+}
+
+.stat-value {
+  display: block;
+  font-size: 24px;
+  font-weight: 700;
+  color: #a855f7;
+}
+
+.stat-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.mask-selector {
+  margin-bottom: 16px;
+}
+
+.selector-label {
+  font-size: 12px;
+  color: #94a3b8;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.mask-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 8px;
+  background: rgba(15, 23, 42, 0.4);
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  border-radius: 8px;
+}
+
+.mask-option {
+  text-align: center;
+  padding: 6px 4px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.mask-option:hover {
+  border-color: #8b5cf6;
+}
+
+.mask-option.active {
+  background: rgba(139, 92, 246, 0.3);
+  border-color: #8b5cf6;
+}
+
+.mask-num {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mask-score {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.export-btn {
+  width: 100%;
+  background: transparent;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  color: #a855f7;
+}
+
+.export-btn:hover {
+  background: rgba(139, 92, 246, 0.1);
+  border-color: #8b5cf6;
+}
+
+/* 画布区域 */
+.canvas-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  padding-top: 12px;
+  background: radial-gradient(ellipse at center, rgba(139, 92, 246, 0.05) 0%, transparent 70%);
+  position: relative;
+  overflow: hidden;
+}
+
+/* 工具栏：缩放 + 显示控制 */
+.canvas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+  z-index: 10;
+}
+
+/* 缩放控制�?*/
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: rgba(30, 41, 59, 0.8);
+  backdrop-filter: blur(10px);
+  border-radius: 8px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+/* 显示控制 */
+.display-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: rgba(30, 41, 59, 0.8);
+  backdrop-filter: blur(10px);
+  border-radius: 8px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.display-controls :deep(.el-switch) {
+  --el-switch-on-color: #8b5cf6;
+  --el-switch-off-color: #475569;
+}
+
+.display-controls :deep(.el-switch__label) {
+  color: #a5b4fc;
+  font-size: 12px;
+}
+
+.zoom-controls :deep(.el-button-group .el-button) {
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(139, 92, 246, 0.3);
+  color: #a5b4fc;
+}
+
+.zoom-controls :deep(.el-button-group .el-button:hover) {
+  background: rgba(139, 92, 246, 0.3);
+  border-color: #8b5cf6;
+  color: white;
+}
+
+.zoom-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.canvas-container {
+  position: relative;
+  width: 100%;
+  height: calc(100% - 50px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+/* 地图容器 */
+.map-container {
+  position: relative;
+  width: 100%;
+  height: calc(100% - 50px);
+  background: #1a1a2e;
+}
+
+.leaflet-map {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  z-index: 1;
+}
+
+.map-legend {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 8px;
+  padding: 12px;
+  z-index: 1000;
+  min-width: 150px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.map-legend h4 {
+  margin: 0 0 10px 0;
+  font-size: 13px;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.map-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.map-legend-item .legend-color {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.map-legend-item .legend-text {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.map-info {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  z-index: 1000;
+}
+
+/* 可缩放内�?- 移除transition以避免拖动延�?*/
+.zoomable-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 不使用transition，确保拖动时即时响应 */
+  user-select: none;
+  will-change: transform;
+}
+
+.source-image {
+  max-width: 90vw;
+  max-height: calc(100vh - 200px);
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(139, 92, 246, 0.2);
+  user-select: none;
+  -webkit-user-drag: none;
+  display: block;
+}
+
+.mask-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* 使用与源图像相同的尺寸约�?*/
+  max-width: 90vw;
+  max-height: calc(100vh - 200px);
+  object-fit: contain;
+  pointer-events: none;
+  border-radius: 12px;
+  transition: opacity 0.2s ease;
+}
+
+.mask-overlay.mask-interactive {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.mask-overlay.mask-interactive:hover {
+  opacity: 0.85;
+}
+
+/* SVG 矢量检测框�?- 颜色由内联样式动态设�?*/
+.detection-svg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.detection-svg-layer .detection-rect {
+  fill: transparent;
+  stroke-dasharray: 8, 4;
+  pointer-events: all;
+  cursor: pointer;
+  transition: fill 0.2s ease;
+}
+
+.detection-svg-layer .detection-rect:hover,
+.detection-svg-layer .detection-rect.hovered {
+  fill: rgba(255, 255, 255, 0.1);
+}
+
+.detection-svg-layer .detection-rect.selected {
+  stroke-dasharray: none;
+  fill: rgba(34, 211, 238, 0.15);
+}
+
+.detection-svg-layer .corner-markers rect {
+  transition: opacity 0.2s ease;
+}
+
+.detection-svg-layer .label-bg {
+  transition: opacity 0.2s ease;
+}
+
+.detection-svg-layer .label-text {
+  fill: white;
+  font-family: system-ui, -apple-system, sans-serif;
+  pointer-events: none;
+  font-weight: 500;
+}
+
+/* 保留旧的 detection-box 样式用于兼容 */
+.detection-box {
+  position: absolute;
+  border: 2px solid #a855f7;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.box-label {
+  position: absolute;
+  top: -24px;
+  left: 0;
+  background: #8b5cf6;
+  color: white;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.interaction-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  cursor: crosshair;
+  border-radius: 12px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 500px;
+  height: 350px;
+  background: rgba(30, 41, 59, 0.5);
+  border: 2px dashed rgba(139, 92, 246, 0.4);
+  border-radius: 16px;
+  color: #64748b;
+}
+
+.empty-icon-container {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.empty-icon {
+  font-size: 80px;
+  color: rgba(139, 92, 246, 0.5);
+}
+
+.sam3-watermark {
+  position: absolute;
+  bottom: -5px;
+  right: -20px;
+  background: linear-gradient(135deg, #8b5cf6, #a855f7);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: white;
+}
+
+.empty-state h2 {
+  margin: 0 0 8px 0;
+  color: #f1f5f9;
+  font-size: 20px;
+}
+
+.empty-state p {
+  margin: 0;
+  color: #94a3b8;
+}
+
+.loading-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.8);
+  border-radius: 12px;
+  z-index: 10;
+}
+
+.loading-spinner {
+  width: 50px;
+  height: 50px;
+  border: 4px solid rgba(139, 92, 246, 0.3);
+  border-top-color: #8b5cf6;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-bottom: 16px;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* 信息面板 */
+.info-panel {
+  width: 300px;
+  background: rgba(30, 41, 59, 0.6);
+  backdrop-filter: blur(10px);
+  border-left: 1px solid rgba(139, 92, 246, 0.2);
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.info-section {
+  margin-bottom: 16px;
+}
+
+.info-section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 12px 0;
+  color: #f1f5f9;
+}
+
+.info-section.highlight {
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+/* 特性卡�?*/
+.feature-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.feature-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 10px;
+  transition: all 0.2s;
+}
+
+.feature-card:hover {
+  background: rgba(139, 92, 246, 0.15);
+  transform: translateX(4px);
+}
+
+.feature-icon {
+  font-size: 24px;
+}
+
+.feature-content strong {
+  display: block;
+  font-size: 13px;
+  color: #f1f5f9;
+  margin-bottom: 4px;
+}
+
+.feature-content p {
+  margin: 0;
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.4;
+}
+
+/* 使用技�?*/
+.tips-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tips-list li {
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+  padding-left: 16px;
+  position: relative;
+}
+
+.tips-list li::before {
+  content: '•';
+  position: absolute;
+  left: 0;
+  color: #8b5cf6;
+}
+
+.tips-list li strong {
+  color: #f1f5f9;
+}
+
+/* 历史记录 */
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.history-item {
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.history-item:hover {
+  background: rgba(139, 92, 246, 0.15);
+}
+
+.history-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.history-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.history-prompt {
+  font-size: 12px;
+  color: #f1f5f9;
+}
+
+.history-time {
+  font-size: 10px;
+  color: #64748b;
+}
+
+/* 图例面板样式 */
+.legend-section h3 {
+  margin-bottom: 16px;
+}
+
+.confidence-filter {
+  margin-bottom: 16px;
+  padding: 12px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 10px;
+}
+
+.filter-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.filter-value {
+  color: #8b5cf6;
+  font-weight: 600;
+}
+
+.legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.legend-item:hover {
+  background: rgba(139, 92, 246, 0.15);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+
+.legend-item.legend-hidden {
+  opacity: 0.5;
+}
+
+.legend-item.legend-hidden .legend-color-box {
+  opacity: 0.3;
+}
+
+.legend-color-box {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.legend-color-box .check-icon {
+  color: #fff;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.legend-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.legend-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.legend-stats {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.toggle-icon {
+  color: #64748b;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.legend-item:hover .toggle-icon {
+  color: #8b5cf6;
+}
+
+.legend-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(139, 92, 246, 0.2);
+}
+
+.legend-actions .el-button {
+  color: #64748b;
+  font-size: 12px;
+}
+
+/* Element Plus 调整 */
+.el-divider {
+  margin: 16px 0;
+  border-color: rgba(139, 92, 246, 0.2);
+}
+
+/* 置信率滑块样�?*/
+.confidence-filter :deep(.el-slider__runway) {
+  background-color: rgba(100, 116, 139, 0.3);
+}
+
+.confidence-filter :deep(.el-slider__bar) {
+  background: linear-gradient(90deg, #8b5cf6, #a78bfa);
+}
+
+.confidence-filter :deep(.el-slider__button) {
+  border-color: #8b5cf6;
+}
+
+.confidence-filter :deep(.el-slider__marks-text) {
+  color: #64748b;
+  font-size: 10px;
+}
+
+/* 进度条容�?*/
+.progress-container {
+  margin-top: 12px;
+  padding: 12px;
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.15), rgba(59, 130, 246, 0.05));
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  border-radius: 10px;
+}
+
+.progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.progress-stage {
+  color: #3b82f6;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.progress-percent {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.progress-message {
+  margin-top: 8px;
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+.progress-details {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.progress-container :deep(.el-progress-bar__outer) {
+  background-color: rgba(59, 130, 246, 0.2);
+}
+
+.progress-container :deep(.el-progress-bar__inner) {
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+}
+
+/* GeoTIFF 信息卡片 */
+.geo-info-card {
+  margin-top: 12px;
+  padding: 12px;
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.15), rgba(34, 197, 94, 0.05));
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  border-radius: 10px;
+}
+
+.geo-info-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: #22c55e;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.geo-info-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.geo-info-item {
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 4px;
+}
+
+.geo-info-item .label {
+  color: #64748b;
+  min-width: 60px;
+}
+
+.geo-info-item .value {
+  color: #f1f5f9;
+  word-break: break-all;
+}
+
+.geo-info-item .value.small {
+  font-size: 10px;
+}
+
+.geo-info-item .value-sub {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.upload-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+/* GeoJSON 导出 */
+.geojson-export {
+  margin-top: 12px;
+}
+
+.export-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #22c55e;
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.export-info {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+}
+
+.export-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.export-actions .el-button {
+  flex: 1;
+  min-width: 100px;
+}
+
+/* Leaflet 深色主题覆盖 */
+:deep(.leaflet-container) {
+  background: #1a1a2e;
+}
+
+:deep(.leaflet-popup-content-wrapper) {
+  background: rgba(30, 41, 59, 0.95);
+  color: #e2e8f0;
+  border-radius: 8px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+:deep(.leaflet-popup-tip) {
+  background: rgba(30, 41, 59, 0.95);
+}
+
+:deep(.leaflet-popup-content) {
+  margin: 8px 12px;
+}
+
+:deep(.leaflet-control-zoom) {
+  border: 1px solid rgba(139, 92, 246, 0.3) !important;
+  background: rgba(30, 41, 59, 0.9) !important;
+  border-radius: 6px !important;
+  overflow: hidden;
+}
+
+:deep(.leaflet-control-zoom a) {
+  color: #e2e8f0 !important;
+  background: rgba(30, 41, 59, 0.9) !important;
+  border-color: rgba(139, 92, 246, 0.2) !important;
+}
+
+:deep(.leaflet-control-zoom a:hover) {
+  background: rgba(139, 92, 246, 0.3) !important;
+}
+
+:deep(.leaflet-control-attribution) {
+  background: rgba(30, 41, 59, 0.8) !important;
+  color: #64748b !important;
+  font-size: 10px !important;
+}
+
+:deep(.leaflet-control-attribution a) {
+  color: #8b5cf6 !important;
+}
+
+:deep(.leaflet-tooltip) {
+  background: rgba(30, 41, 59, 0.95);
+  color: #e2e8f0;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+/* 掩膜列表样式 */
+.mask-list {
+  margin-top: 12px;
+}
+
+.mask-list-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: #8b5cf6;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.mask-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* 自定义滚动条 */
+.mask-items::-webkit-scrollbar {
+  width: 4px;
+}
+
+.mask-items::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.3);
+}
+
+.mask-items::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.4);
+  border-radius: 2px;
+}
+
+.mask-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: 1px solid transparent;
+}
+
+.mask-list-item:hover {
+  background: rgba(139, 92, 246, 0.15);
+  border-color: rgba(139, 92, 246, 0.3);
+}
+
+.mask-list-item.mask-hidden {
+  opacity: 0.4;
+}
+
+.mask-list-item.mask-selected {
+  background: rgba(139, 92, 246, 0.25);
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.mask-list-item.mask-hovered {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(139, 92, 246, 0.4);
+}
+
+.mask-color-box {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.mask-color-box:hover {
+  transform: scale(1.1);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.mask-index {
+  font-size: 10px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.mask-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mask-item-label {
+  font-size: 12px;
+  
+  
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mask-item-score {
+  font-size: 10px;
+  color: #64748b;
+}
+
+.mask-visibility-toggle {
+  color: #64748b;
+  font-size: 16px;
+  flex-shrink: 0;
+  transition: all 0.2s;
+  padding: 4px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.mask-visibility-toggle:hover {
+  color: #8b5cf6;
+  background: rgba(139, 92, 246, 0.2);
+}
+
+/* 聚焦十字样式 */
+.focus-cross-layer {
+  pointer-events: none;
+}
+
+.focus-cross-h,
+.focus-cross-v {
+  stroke: #ff6b6b;
+  stroke-width: 2;
+  stroke-dasharray: 8, 4;
+  animation: focusPulse 1s ease-in-out infinite;
+}
+
+@keyframes focusPulse {
+  0%, 100% {
+    opacity: 1;
+    stroke-width: 2;
+  }
+  50% {
+    opacity: 0.6;
+    stroke-width: 3;
+  }
+}
+
+/* 简化参数滑块样�?*/
+.simplify-control {
+  margin-top: 12px;
+  padding: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border-radius: 8px;
+}
+
+.simplify-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.simplify-label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.simplify-value {
+  font-size: 12px;
+  color: #8b5cf6;
+  font-weight: 600;
+}
+
+.simplify-control :deep(.el-slider__runway) {
+  background-color: rgba(100, 116, 139, 0.3);
+}
+
+.simplify-control :deep(.el-slider__bar) {
+  background: linear-gradient(90deg, #22c55e, #8b5cf6);
+}
+
+.simplify-control :deep(.el-slider__button) {
+  border-color: #8b5cf6;
+}
+
+/* 颜色选择弹窗样式 */
+.color-picker-popover {
+  padding: 10px;
+}
+
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.color-option {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: all 0.2s;
+}
+
+.color-option:hover {
+  transform: scale(1.15);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.color-option.selected {
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.6);
+}
+
+/* 标准化处理面板内部样�?*/
+.processing-panel-content {
+  padding: 4px;
+}
+
+.config-section {
+  margin-bottom: 16px;
+  background: rgba(15, 23, 42, 0.3);
+  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid rgba(139, 92, 246, 0.1);
+}
+
+.config-section:last-child {
+  margin-bottom: 0;
+}
+
+.config-section h4 {
+  margin: 0 0 12px 0;
+  font-size: 14px;
+  color: #f1f5f9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.section-header h4 {
+  margin: 0;
+}
+
+.preset-radio-group {
+  display: flex;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.preset-radio-group :deep(.el-radio-button) {
+  flex: 1;
+}
+
+.preset-radio-group :deep(.el-radio-button__inner) {
+  width: 100%;
+  background: rgba(30, 41, 59, 0.5);
+  border-color: rgba(139, 92, 246, 0.3);
+  color: #94a3b8;
+  padding: 8px 0;
+}
+
+.preset-radio-group :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  background: #8b5cf6;
+  border-color: #8b5cf6;
+  color: white;
+  box-shadow: none;
+}
+
+.preset-hint {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 0;
+  padding: 10px;
+  background: rgba(15, 23, 42, 0.3);
+  border-radius: 6px;
+  border-left: 3px solid #8b5cf6;
+  line-height: 1.4;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.config-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.config-label {
+  font-size: 12px;
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 输入框样式覆�?*/
+.config-grid :deep(.el-input-number) {
+  width: 100%;
+}
+
+.config-grid :deep(.el-input__wrapper) {
+  background: rgba(30, 41, 59, 0.5);
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.2) inset;
+}
+
+.config-grid :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.5) inset;
+}
+
+.config-grid :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px #8b5cf6 inset;
+}
+
+.config-grid :deep(.el-input__inner) {
+  color: #e2e8f0;
+}
+
+.config-grid :deep(.el-input-number__decrease),
+.config-grid :deep(.el-input-number__increase) {
+  background: rgba(30, 41, 59, 0.5);
+  border-color: rgba(139, 92, 246, 0.2);
+  color: #94a3b8;
+}
+
+.config-grid :deep(.el-input-number__decrease:hover),
+.config-grid :deep(.el-input-number__increase:hover) {
+  color: #8b5cf6;
+}
+
+.config-grid :deep(.el-switch.is-checked .el-switch__core) {
+  background-color: #8b5cf6;
+  border-color: #8b5cf6;
+}
+
+.help-icon {
+  color: #94a3b8;
+  cursor: help;
+  font-size: 14px;
+}
+
+/* 进度条样�?*/
+.processing-progress {
+  margin-top: 20px;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.3);
+  border-radius: 8px;
+  border: 1px solid rgba(139, 92, 246, 0.1);
+}
+
+.progress-text {
+  text-align: center;
+  margin: 8px 0 0 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+/* 结果样式 */
+.processing-result {
+  margin-top: 20px;
+}
+
+.quality-report {
+  margin-top: 16px;
+  background: rgba(15, 23, 42, 0.3);
+  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid rgba(139, 92, 246, 0.1);
+}
+
+.quality-report h5 {
+  margin: 0 0 12px 0;
+  font-size: 13px;
+  color: #f1f5f9;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.report-items {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.report-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px;
+  background: rgba(30, 41, 59, 0.5);
+  border-radius: 6px;
+  border: 1px solid rgba(139, 92, 246, 0.1);
+}
+
+.report-label {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.report-value {
+  font-size: 16px;
+  font-weight: 600;
+  color: #8b5cf6;
+}
+
+/* ==================== 自定义弹框样�?==================== */
+
+/* 弹框过渡动画 */
+.modal-fade-enter-active,
+.modal-fade-leave-active {
+  transition: opacity 0.3s ease;
+}
+
+.modal-fade-enter-active .custom-modal,
+.modal-fade-leave-active .custom-modal {
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+
+.modal-fade-enter-from,
+.modal-fade-leave-to {
+  opacity: 0;
+}
+
+.modal-fade-enter-from .custom-modal,
+.modal-fade-leave-to .custom-modal {
+  transform: scale(0.9) translateY(-20px);
+  opacity: 0;
+}
+
+/* 遮罩�?*/
+.custom-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+}
+
+/* 弹框主体 */
+.custom-modal {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6), 0 0 40px rgba(139, 92, 246, 0.2);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.processing-modal {
+  width: 680px;
+  max-width: 90vw;
+}
+
+/* 弹框头部 */
+.custom-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.15) 0%, rgba(168, 85, 247, 0.08) 100%);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+.custom-modal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.custom-modal-close {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.custom-modal-close:hover {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(139, 92, 246, 0.4);
+  color: #8b5cf6;
+}
+
+/* 弹框内容 */
+.custom-modal-body {
+  flex: 1;
+  padding: 24px;
+  overflow-y: auto;
+  color: #e2e8f0;
+}
+
+/* 弹框底部 */
+.custom-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 24px;
+  background: rgba(15, 23, 42, 0.6);
+  border-top: 1px solid rgba(139, 92, 246, 0.25);
+}
+
+/* 弹框内部区块 */
+.modal-section {
+  margin-bottom: 20px;
+}
+
+.modal-section:last-child {
+  margin-bottom: 0;
+}
+
+.modal-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.modal-section-title {
+  margin: 0 0 16px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.modal-section-header .modal-section-title {
+  margin-bottom: 0;
+}
+
+.modal-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(139, 92, 246, 0.3), transparent);
+  margin: 20px 0;
+}
+
+/* 预设按钮�?*/
+.preset-buttons {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.preset-btn {
+  flex: 1;
+  padding: 10px 16px;
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 8px;
+  color: #94a3b8;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.preset-btn:hover {
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(139, 92, 246, 0.5);
+  color: #c4b5fd;
+}
+
+.preset-btn.active {
+  background: linear-gradient(135deg, #8b5cf6, #7c3aed);
+  border-color: #8b5cf6;
+  color: white;
+}
+
+.modal-hint {
+  margin: 0;
+  padding: 12px;
+  background: rgba(15, 23, 42, 0.4);
+  border-left: 3px solid #8b5cf6;
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+/* 表单网格 */
+.modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-label {
+  font-size: 12px;
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.modal-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  background: rgba(139, 92, 246, 0.2);
+  border-radius: 50%;
+  font-size: 10px;
+  color: #8b5cf6;
+  cursor: help;
+}
+
+.modal-input {
+  width: 100%;
+  padding: 8px 12px;
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  border-radius: 6px;
+  color: #e2e8f0;
+  font-size: 13px;
+  outline: none;
+  transition: all 0.2s;
+}
+
+.modal-input:hover {
+  border-color: rgba(139, 92, 246, 0.5);
+}
+
+.modal-input:focus {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
+}
+
+/* 自定义开�?*/
+.custom-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+}
+
+.custom-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(71, 85, 105, 0.6);
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  border-radius: 22px;
+  transition: all 0.3s;
+}
+
+.switch-slider::before {
+  content: '';
+  position: absolute;
+  height: 16px;
+  width: 16px;
+  left: 2px;
+  bottom: 2px;
+  background: white;
+  border-radius: 50%;
+  transition: all 0.3s;
+}
+
+.custom-switch input:checked + .switch-slider {
+  background: linear-gradient(135deg, #8b5cf6, #a855f7);
+  border-color: #8b5cf6;
+}
+
+.custom-switch input:checked + .switch-slider::before {
+  transform: translateX(18px);
+}
+
+/* 进度�?*/
+.modal-progress {
+  margin-top: 20px;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.4);
+  border-radius: 8px;
+  border: 1px solid rgba(139, 92, 246, 0.15);
+}
+
+.progress-bar {
+  height: 8px;
+  background: rgba(30, 41, 59, 0.6);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8b5cf6, #a855f7);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+/* 结果显示 */
+.modal-result {
+  margin-top: 20px;
+}
+
+.result-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.result-success {
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.result-error {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.result-icon {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.result-success .result-icon {
+  background: rgba(16, 185, 129, 0.2);
+  color: #10b981;
+}
+
+.result-error .result-icon {
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+}
+
+.result-content strong {
+  display: block;
+  color: #f1f5f9;
+  margin-bottom: 4px;
+}
+
+.result-content p {
+  margin: 0;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+/* 弹框按钮 */
+.modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.modal-btn-default {
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  color: #cbd5e1;
+}
+
+.modal-btn-default:hover {
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(139, 92, 246, 0.5);
+  color: #f1f5f9;
+}
+
+.modal-btn-primary {
+  background: linear-gradient(135deg, #8b5cf6, #7c3aed);
+  border: 1px solid #8b5cf6;
+  color: white;
+}
+
+.modal-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #a78bfa, #8b5cf6);
+  border-color: #a78bfa;
+}
+
+.modal-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-loading {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+</style>

@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# 内嵌 Python 环境
+python/
+
+# Node
+node_modules/
+.npm
+
+# 前端构建产物
+frontend/dist/
+static/dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 项目相关
+temp/
+results/
+models_cache/
+temp_wheels/
+
+# 模型文件
+*.pt
+*.pth
+*.ckpt
+modules/regularization/saved_models_gan/
+
+# 压缩包
+*.zip
+
+# 日志
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+sam3

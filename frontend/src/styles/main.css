@@ -1,0 +1,203 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==================== 基础样式 ==================== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 防止 Element Plus 弹出层导致滚动条 */
+.el-message {
+  position: fixed !important;
+}
+
+/* Element Plus 下拉框样式修复 */
+.el-select-dropdown {
+  background-color: #1e293b !important;
+  border: 1px solid rgba(139, 92, 246, 0.3) !important;
+}
+
+.el-select-dropdown .el-select-dropdown__item {
+  color: #e2e8f0 !important;
+}
+
+.el-select-dropdown .el-select-dropdown__item:hover,
+.el-select-dropdown .el-select-dropdown__item.hover {
+  background-color: rgba(139, 92, 246, 0.2) !important;
+}
+
+.el-select-dropdown .el-select-dropdown__item.selected {
+  background-color: rgba(139, 92, 246, 0.3) !important;
+  color: #a78bfa !important;
+}
+
+.el-popper.is-light {
+  background-color: #1e293b !important;
+  border-color: rgba(139, 92, 246, 0.3) !important;
+}
+
+.el-popper.is-light .el-popper__arrow::before {
+  background-color: #1e293b !important;
+  border-color: rgba(139, 92, 246, 0.3) !important;
+}
+
+/* ==================== Mapbox 覆盖样式 ==================== */
+.mapboxgl-ctrl-group {
+  @apply rounded-lg shadow-panel;
+}
+
+.mapboxgl-ctrl-group button {
+  @apply w-9 h-9;
+}
+
+.mapboxgl-ctrl-scale {
+  @apply bg-white/95 backdrop-blur-sm border-none rounded-lg px-2 py-1 shadow-panel;
+}
+
+.mapboxgl-popup-content {
+  @apply p-0 rounded-lg shadow-panel;
+}
+
+/* ==================== 自定义组件样式 ==================== */
+@layer components {
+  /* 面板基础样式 */
+  .panel {
+    @apply bg-white/95 backdrop-blur-sm rounded-lg shadow-panel;
+  }
+
+  /* 按钮样式 */
+  .btn-primary {
+    @apply w-full py-3 px-4 bg-primary text-white border-none rounded-lg font-semibold cursor-pointer
+           flex justify-center items-center gap-2 transition-all duration-200
+           hover:bg-primary-hover hover:-translate-y-0.5 hover:shadow-hover;
+  }
+
+  .btn-secondary {
+    @apply py-2 px-4 bg-white border border-gray-200 rounded-lg text-gray-700 font-medium cursor-pointer
+           flex items-center justify-center gap-2 transition-all duration-200
+           hover:bg-gray-50 hover:border-primary hover:text-primary;
+  }
+
+  /* 输入框样式 */
+  .input {
+    @apply w-full py-2 px-3 border border-gray-200 rounded text-sm
+           focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary;
+  }
+
+  /* 标签样式 */
+  .label {
+    @apply block text-sm font-medium text-gray-700 mb-1.5;
+  }
+
+  /* 文件上传样式 */
+  .file-upload {
+    @apply flex items-center gap-3 p-3 border border-dashed border-primary rounded-lg
+           bg-primary-light cursor-pointer text-sm text-primary transition-all duration-200
+           hover:bg-primary/10;
+  }
+
+  .file-upload.secondary {
+    @apply border-gray-400 text-gray-500 bg-transparent;
+  }
+
+  /* 滑动开关 */
+  .toggle-switch {
+    @apply relative inline-block w-9 h-5;
+  }
+
+  .toggle-switch input {
+    @apply opacity-0 w-0 h-0;
+  }
+
+  .toggle-slider {
+    @apply absolute cursor-pointer inset-0 bg-gray-300 rounded-full transition-all duration-300;
+  }
+
+  .toggle-slider::before {
+    @apply absolute content-[''] h-3.5 w-3.5 left-[3px] bottom-[3px] bg-white rounded-full transition-all duration-300;
+  }
+
+  .toggle-switch input:checked + .toggle-slider {
+    @apply bg-primary;
+  }
+
+  .toggle-switch input:checked + .toggle-slider::before {
+    @apply translate-x-4;
+  }
+}
+
+/* ==================== 动画 ==================== */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* ==================== Toast 通知 ==================== */
+.toast-enter-active,
+.toast-leave-active {
+  transition: all 0.3s ease;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(20px);
+}
+
+/* ==================== 滚动条美化 ==================== */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139, 92, 246, 0.2) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.2);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 92, 246, 0.4);
+}

@@ -1,0 +1,32 @@
+/**
+ * 样式索引文件
+ */
+/* 主样式在组件中使用 scoped，这里只导出共享样式变量 */
+
+/* CSS 变量定义 */
+:root {
+  /* 主题色 */
+  --sam3-primary: #8b5cf6;
+  --sam3-primary-light: #a855f7;
+  --sam3-primary-dark: #7c3aed;
+  
+  /* 背景色 */
+  --sam3-bg-dark: #0f0f23;
+  --sam3-bg-medium: #1a1a2e;
+  --sam3-bg-panel: rgba(30, 41, 59, 0.6);
+  
+  /* 文字色 */
+  --sam3-text-primary: #f1f5f9;
+  --sam3-text-secondary: #94a3b8;
+  --sam3-text-muted: #64748b;
+  
+  /* 边框色 */
+  --sam3-border: rgba(139, 92, 246, 0.2);
+  --sam3-border-active: rgba(139, 92, 246, 0.4);
+  
+  /* 状态色 */
+  --sam3-success: #22c55e;
+  --sam3-warning: #f59e0b;
+  --sam3-error: #ef4444;
+  --sam3-info: #3b82f6;
+}
